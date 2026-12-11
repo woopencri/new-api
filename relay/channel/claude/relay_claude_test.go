@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"strings"
 	"testing"
 
@@ -18,14 +19,15 @@ func TestResponseOpenAI2ClaudeToolUseInputIsObject(t *testing.T) {
 	tests := []struct {
 		name string
 		args string
-		want map[string]interface{}
+		want string
 	}{
-		{name: "object", args: `{"q":"x"}`, want: map[string]interface{}{"q": "x"}},
-		{name: "empty", args: "", want: map[string]interface{}{}},
-		{name: "invalid", args: "{", want: map[string]interface{}{}},
-		{name: "null", args: "null", want: map[string]interface{}{}},
-		{name: "array", args: `["x"]`, want: map[string]interface{}{}},
-		{name: "string", args: `"x"`, want: map[string]interface{}{}},
+		{name: "object", args: `{"q":"x"}`, want: `{"q":"x"}`},
+		{name: "exact integer", args: `{"id":9007199254740993}`, want: `{"id":9007199254740993}`},
+		{name: "empty", args: "", want: `{}`},
+		{name: "invalid", args: "{", want: `{}`},
+		{name: "null", args: "null", want: `{}`},
+		{name: "array", args: `["x"]`, want: `{}`},
+		{name: "string", args: `"x"`, want: `{}`},
 	}
 
 	for _, tt := range tests {
@@ -51,7 +53,9 @@ func TestResponseOpenAI2ClaudeToolUseInputIsObject(t *testing.T) {
 
 			require.Len(t, resp.Content, 1)
 			assert.Equal(t, "tool_use", resp.Content[0].Type)
-			assert.Equal(t, tt.want, resp.Content[0].Input)
+			encoded, err := common.Marshal(resp.Content[0].Input)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(encoded))
 		})
 	}
 }

@@ -818,3 +818,26 @@ func mustAdvancedCustomRawMessage(t *testing.T, value any) []byte {
 	require.NoError(t, err)
 	return raw
 }
+func TestNativeGeminiRouteSelectsStreamEndpoint(t *testing.T) {
+	const route = "/v1beta/models/{model}:generateContent"
+	for _, tc := range []struct {
+		path, want string
+		stream     bool
+	}{
+		{"generateContent", "generateContent?key=sk-test", false},
+		{"streamGenerateContent", "streamGenerateContent?alt=sse&key=sk-test", true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			info := advancedCustomRelayInfo(&dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{IncomingPath: route, UpstreamPath: route, Auth: &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeQuery, Name: "key", Value: "{api_key}"}}}})
+			info.RequestURLPath = "/v1beta/models/client:" + tc.path
+			info.UpstreamModelName = "mapped"
+			info.RelayFormat = types.RelayFormatGemini
+			info.RelayMode = relayconstant.RelayModeGemini
+			info.IsStream = tc.stream
+			got, err := (&Adaptor{}).GetRequestURL(info)
+			require.NoError(t, err)
+			assert.Equal(t, "https://fallback.example/v1beta/models/mapped:"+tc.want, got)
+			assert.Equal(t, tc.stream, info.DisablePing)
+		})
+	}
+}

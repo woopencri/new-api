@@ -137,6 +137,16 @@ func Done(c *gin.Context) {
 	_ = StringData(c, "[DONE]")
 }
 
+// StreamErrorData terminates a committed SSE response in the client's protocol.
+func StreamErrorData(c *gin.Context, format types.RelayFormat, apiErr *types.NewAPIError) {
+	if format == types.RelayFormatClaude {
+		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiErr.ToClaudeError()})
+		return
+	}
+	_ = ObjectData(c, gin.H{"error": apiErr.ToOpenAIError()})
+	Done(c)
+}
+
 func WssString(c *gin.Context, ws *websocket.Conn, str string) error {
 	if ws == nil {
 		logger.LogError(c, "websocket connection is nil")

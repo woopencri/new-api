@@ -17,6 +17,7 @@ type ClaudeResponseInfo struct {
 	Created      int64
 	Model        string
 	ResponseText strings.Builder
+	SentEvent    bool // A provider event was forwarded to the client.
 	Usage        *dto.Usage
 	Done         bool
 }
@@ -357,6 +358,9 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 			if claudeResponse.Delta.Text != nil {
 				claudeInfo.ResponseText.WriteString(*claudeResponse.Delta.Text)
 			}
+			if claudeResponse.Delta.PartialJson != nil {
+				claudeInfo.ResponseText.WriteString(*claudeResponse.Delta.PartialJson)
+			}
 			if claudeResponse.Delta.Thinking != nil {
 				claudeInfo.ResponseText.WriteString(*claudeResponse.Delta.Thinking)
 			}
@@ -388,6 +392,18 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 
 		claudeInfo.Done = true
 	} else if claudeResponse.Type == "content_block_start" {
+		if block := claudeResponse.ContentBlock; block != nil {
+			switch block.Type {
+			case "tool_use":
+				claudeInfo.ResponseText.WriteString(block.Name)
+			case "text":
+				claudeInfo.ResponseText.WriteString(block.GetText())
+			case "thinking":
+				if block.Thinking != nil {
+					claudeInfo.ResponseText.WriteString(*block.Thinking)
+				}
+			}
+		}
 	} else {
 		return false
 	}

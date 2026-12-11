@@ -241,12 +241,12 @@ func OpenAIChatRequestToClaudeMessages(c *gin.Context, textRequest dto.GeneralOp
 			fmtMessage.ToolCalls = message.ToolCalls
 		}
 		if lastMessage.Role == message.Role && lastMessage.Role != "tool" {
-			if lastMessage.IsStringContent() && message.IsStringContent() {
+			if lastMessage.ToolCalls == nil && message.ToolCalls == nil && lastMessage.IsStringContent() && message.IsStringContent() {
 				fmtMessage.SetStringContent(strings.Trim(fmt.Sprintf("%s %s", lastMessage.StringContent(), message.StringContent()), "\""))
 				formatMessages = formatMessages[:len(formatMessages)-1]
 			}
 		}
-		if fmtMessage.Content == nil || (fmtMessage.IsStringContent() && fmtMessage.StringContent() == "") {
+		if fmtMessage.ToolCalls == nil && (fmtMessage.Content == nil || (fmtMessage.IsStringContent() && fmtMessage.StringContent() == "")) {
 			fmtMessage.SetStringContent("...")
 		}
 		formatMessages = append(formatMessages, fmtMessage)
@@ -372,7 +372,7 @@ func OpenAIChatRequestToClaudeMessages(c *gin.Context, textRequest dto.GeneralOp
 
 			if message.ToolCalls != nil {
 				for _, toolCall := range message.ParseToolCalls() {
-					inputObj := make(map[string]any)
+					inputObj := make(map[string]json.RawMessage)
 					if args := toolCall.Function.Arguments; args != "" {
 						if err := common.Unmarshal([]byte(args), &inputObj); err != nil {
 							common.SysLog("tool call function arguments is not a map[string]any: " + fmt.Sprintf("%v", toolCall.Function.Arguments))
@@ -388,6 +388,14 @@ func OpenAIChatRequestToClaudeMessages(c *gin.Context, textRequest dto.GeneralOp
 			}
 			claudeMessage.Content = claudeMediaMessages
 		}
+		// Merge the converted blocks, preserving text, tool IDs and their order.
+		if claudeMessage.Role == "assistant" && len(claudeMessages) > 0 {
+			previous := &claudeMessages[len(claudeMessages)-1]
+			if previous.Role == "assistant" {
+				previous.Content = append(claudeAssistantBlocks(previous.Content), claudeAssistantBlocks(claudeMessage.Content)...)
+				continue
+			}
+		}
 		claudeMessages = append(claudeMessages, claudeMessage)
 	}
 
@@ -398,4 +406,12 @@ func OpenAIChatRequestToClaudeMessages(c *gin.Context, textRequest dto.GeneralOp
 	claudeRequest.Prompt = ""
 	claudeRequest.Messages = claudeMessages
 	return &claudeRequest, nil
+}
+
+// Converted assistant content is either plain text or a sequence of typed blocks.
+func claudeAssistantBlocks(content any) []dto.ClaudeMediaMessage {
+	if text, ok := content.(string); ok {
+		return []dto.ClaudeMediaMessage{{Type: "text", Text: &text}}
+	}
+	return content.([]dto.ClaudeMediaMessage)
 }

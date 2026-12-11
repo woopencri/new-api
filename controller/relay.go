@@ -90,6 +90,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			if (relayFormat == types.RelayFormatClaude || relayFormat == types.RelayFormatOpenAI) && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+				if c.Writer.Written() {
+					helper.StreamErrorData(c, relayFormat, newAPIError)
+					return
+				}
+				c.Header("Content-Type", "application/json; charset=utf-8")
+			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
 				helper.WssError(c, ws, newAPIError.ToOpenAIError())

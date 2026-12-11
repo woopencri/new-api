@@ -272,23 +272,31 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 		Usage:        &dto.Usage{},
 	}
 
+	var streamErr *types.NewAPIError
 	for event := range stream.Events() {
 		switch v := event.(type) {
 		case *bedrockruntimeTypes.ResponseStreamMemberChunk:
 			info.SetFirstResponseTime()
-			respErr := claude.HandleStreamResponseData(c, info, claudeInfo, string(v.Value.Bytes))
-			if respErr != nil {
-				return respErr, nil
-			}
+			streamErr = claude.HandleStreamResponseData(c, info, claudeInfo, string(v.Value.Bytes))
+
 		case *bedrockruntimeTypes.UnknownUnionMember:
 			fmt.Println("unknown tag:", v.Tag)
-			return types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest), nil
+			streamErr = types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest)
 		default:
 			fmt.Println("union is nil or unknown type")
-			return types.NewError(errors.New("nil or unknown response type"), types.ErrorCodeInvalidRequest), nil
+			streamErr = types.NewError(errors.New("nil or unknown response type"), types.ErrorCodeInvalidRequest)
+		}
+		if streamErr != nil {
+			break
 		}
 	}
-
+	if streamErr == nil && stream.Err() != nil {
+		streamErr = types.NewError(stream.Err(), types.ErrorCodeBadResponseBody)
+	}
+	if streamErr != nil {
+		usage, apiErr := claude.HandleStreamError(c, info, claudeInfo, streamErr)
+		return apiErr, usage
+	}
 	claude.HandleStreamFinalResponse(c, info, claudeInfo)
 	return nil, claudeInfo.Usage
 }

@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -115,6 +116,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 			}
 		}
 		helper.ClaudeChunkData(c, claudeResponse, data)
+		claudeInfo.SentEvent = c.Writer.Written()
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
 		response := StreamResponseClaude2OpenAI(&claudeResponse)
 
@@ -123,6 +125,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 
 		err = helper.ObjectData(c, response)
+		claudeInfo.SentEvent = c.Writer.Written()
 		if err != nil {
 			logger.LogError(c, "send_stream_response_failed: "+err.Error())
 		}
@@ -130,32 +133,42 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	return nil
 }
 
-func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
-	if claudeInfo.Usage.PromptTokens == 0 {
-		//上游出错
+// HandleStreamError returns an error for the normal retry/refund path until output
+// is delivered. Once output exists, terminate the stream and settle its usage.
+func HandleStreamError(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, streamErr *types.NewAPIError) (*dto.Usage, *types.NewAPIError) {
+	if !claudeInfo.SentEvent {
+		return nil, streamErr
 	}
-	if claudeInfo.Usage.CompletionTokens == 0 || !claudeInfo.Done {
-		if common.DebugEnabled {
-			common.SysLog("claude response usage is not complete, maybe upstream error")
-		}
-		// 只补缺失字段，不整份覆盖——保留 message_start 已拿到的 cache 字段
-		fallback := service.ResponseText2Usage(c, claudeInfo.ResponseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
-		if claudeInfo.Usage.CompletionTokens == 0 ||
-			(!claudeInfo.Done && fallback.CompletionTokens > claudeInfo.Usage.CompletionTokens) {
-			claudeInfo.Usage.CompletionTokens = fallback.CompletionTokens
-		}
-		if claudeInfo.Usage.PromptTokens == 0 {
-			claudeInfo.Usage.PromptTokens = fallback.PromptTokens
-		}
-		claudeInfo.Usage.TotalTokens = claudeInfo.Usage.PromptTokens + claudeInfo.Usage.CompletionTokens
+	if claudeInfo.ResponseText.Len() == 0 {
+		types.ErrOptionWithSkipRetry()(streamErr)
+		return nil, streamErr
 	}
-	if claudeInfo.Usage != nil {
-		claudeInfo.Usage.UsageSemantic = "anthropic"
-	}
-	if claudeInfo.Usage != nil && claudeInfo.Usage.BillingUsage == nil {
-		claudeInfo.Usage.BillingUsage = dto.NewClaudeMessagesBillingUsage(buildMessageDeltaPatchUsage(nil, claudeInfo))
-	}
+	helper.StreamErrorData(c, info.RelayFormat, streamErr)
+	completeClaudeStreamUsage(c, info, claudeInfo)
+	return claudeInfo.Usage, nil
+}
 
+func completeClaudeStreamUsage(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
+	usage := claudeInfo.Usage
+	missingInput := buildOpenAIStyleUsageFromClaudeUsage(usage).PromptTokens == 0
+	if missingInput || (claudeInfo.ResponseText.Len() > 0 && (usage.CompletionTokens == 0 || !claudeInfo.Done)) {
+		fallback := service.ResponseText2Usage(c, claudeInfo.ResponseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		if missingInput {
+			usage.PromptTokens = fallback.PromptTokens
+		}
+		if usage.CompletionTokens == 0 || (!claudeInfo.Done && fallback.CompletionTokens > usage.CompletionTokens) {
+			usage.CompletionTokens = fallback.CompletionTokens
+		}
+	}
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	usage.UsageSemantic = "anthropic"
+	billing := buildMessageDeltaPatchUsage(nil, claudeInfo)
+	billing.OutputTokens = usage.CompletionTokens
+	usage.BillingUsage = dto.NewClaudeMessagesBillingUsage(billing)
+}
+
+func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
+	completeClaudeStreamUsage(c, info, claudeInfo)
 	if info.RelayFormat == types.RelayFormatClaude {
 		//
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
@@ -186,8 +199,16 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 			sr.Stop(err)
 		}
 	})
+	if err == nil && info.StreamStatus != nil {
+		switch info.StreamStatus.EndReason {
+		case relaycommon.StreamEndReasonTimeout:
+			err = types.NewErrorWithStatusCode(errors.New("upstream stream timed out"), types.ErrorCodeBadResponseBody, http.StatusGatewayTimeout)
+		case relaycommon.StreamEndReasonScannerErr:
+			err = types.NewError(info.StreamStatus.EndError, types.ErrorCodeBadResponseBody)
+		}
+	}
 	if err != nil {
-		return nil, err
+		return HandleStreamError(c, info, claudeInfo, err)
 	}
 
 	HandleStreamFinalResponse(c, info, claudeInfo)
