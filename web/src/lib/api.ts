@@ -81,6 +81,17 @@ export async function getNotice(): Promise<{
   return res.data
 }
 
+export async function getPopupNotice() {
+  const res = await api.get<{
+    success: boolean
+    data?: { version: number; content: string } | null
+  }>('/api/user/popup-notice', {
+    skipErrorHandler: true,
+    skipBusinessError: true,
+  })
+  return res.data.success ? (res.data.data ?? null) : null
+}
+
 // ============================================================================
 // 2FA Management APIs
 // ============================================================================

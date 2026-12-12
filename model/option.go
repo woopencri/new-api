@@ -69,6 +69,10 @@ func InitOptionMap() {
 	common.OptionMap["SMTPInsecureSkipVerify"] = strconv.FormatBool(common.SMTPInsecureSkipVerify)
 	common.OptionMap["SMTPForceAuthLogin"] = strconv.FormatBool(common.SMTPForceAuthLogin)
 	common.OptionMap["Notice"] = ""
+	common.OptionMap["PopupNoticeEnabled"] = "false"
+	common.OptionMap["PopupNoticeSync"] = "true"
+	common.OptionMap["PopupNoticeContent"] = ""
+	common.OptionMap["PopupNoticeVersion"] = "1"
 	common.OptionMap["About"] = ""
 	common.OptionMap["HomePageContent"] = ""
 	common.OptionMap["Footer"] = common.Footer
@@ -197,12 +201,18 @@ func InitOptionMap() {
 
 func loadOptionsFromDatabase() {
 	options, _ := AllOption()
+	notices := make(map[string]string)
 	for _, option := range options {
+		if isNoticeOption(option.Key) {
+			notices[option.Key] = option.Value
+			continue
+		}
 		err := updateOptionMap(option.Key, option.Value)
 		if err != nil {
 			common.SysLog("failed to update option map: " + err.Error())
 		}
 	}
+	publishNoticeOptions(notices)
 }
 
 func SyncOptions(frequency int) {
@@ -214,7 +224,7 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == operation_setting.RequestRoutingOption {
+	if key == operation_setting.RequestRoutingOption || isNoticeOption(key) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	// Save to database first
@@ -247,6 +257,11 @@ func UpdateOptionsBulk(values map[string]string) error {
 		}
 	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		values, err = versionNoticeOptions(tx, values)
+		if err != nil {
+			return err
+		}
 		for k, v := range values {
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
@@ -262,7 +277,11 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if err != nil {
 		return err
 	}
+	publishNoticeOptions(values)
 	for k, v := range values {
+		if isNoticeOption(k) {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}

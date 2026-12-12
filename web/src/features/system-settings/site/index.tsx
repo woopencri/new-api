@@ -26,6 +26,9 @@ import {
 
 const defaultSiteSettings: SiteSettings = {
   Notice: '',
+  PopupNoticeEnabled: false,
+  PopupNoticeSync: true,
+  PopupNoticeContent: '',
   SystemName: 'New API',
   Logo: '',
   Footer: '',

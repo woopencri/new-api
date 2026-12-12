@@ -106,8 +106,14 @@ export type SystemTaskListResponse = {
   data?: SystemTask[]
 }
 
-export type SiteSettings = {
+export type NoticeSettings = {
   Notice: string
+  PopupNoticeEnabled: boolean
+  PopupNoticeSync: boolean
+  PopupNoticeContent: string
+}
+
+export type SiteSettings = NoticeSettings & {
   SystemName: string
   Logo: string
   Footer: string

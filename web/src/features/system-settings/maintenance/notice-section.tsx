@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
-import { useForm } from 'react-hook-form'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import * as z from 'zod'
 
 import {
@@ -30,55 +31,58 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
-import { SettingsForm } from '../components/settings-form-layout'
+import { updateNoticeSettings } from '../api'
+import {
+  SettingsControlGroup,
+  SettingsForm,
+  SettingsSwitchItem,
+} from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import type { NoticeSettings } from '../types'
 
 const noticeSchema = z.object({
-  Notice: z.string().optional(),
+  Notice: z.string(),
+  PopupNoticeEnabled: z.boolean(),
+  PopupNoticeSync: z.boolean(),
+  PopupNoticeContent: z.string(),
 })
 
-type NoticeFormValues = z.infer<typeof noticeSchema>
-
 type NoticeSectionProps = {
-  defaultValue: string
+  defaultValues: NoticeSettings
 }
 
-export function NoticeSection({ defaultValue }: NoticeSectionProps) {
+export function NoticeSection(props: NoticeSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
-  const form = useForm<NoticeFormValues>({
+  const queryClient = useQueryClient()
+  const form = useForm<NoticeSettings>({
     resolver: zodResolver(noticeSchema),
-    defaultValues: {
-      Notice: defaultValue ?? '',
+    values: props.defaultValues,
+  })
+  const sync = useWatch({ control: form.control, name: 'PopupNoticeSync' })
+  const update = useMutation({
+    mutationFn: updateNoticeSettings,
+    onSuccess: (response, values) => {
+      if (!response.success) return
+      form.reset(values)
+      void queryClient.invalidateQueries({ queryKey: ['system-options'] })
+      void queryClient.invalidateQueries({ queryKey: ['notice'] })
+      toast.success(t('Setting updated successfully'))
     },
   })
-
-  useEffect(() => {
-    form.reset({ Notice: defaultValue ?? '' })
-  }, [defaultValue, form])
-
-  const onSubmit = async (values: NoticeFormValues) => {
-    const normalized = values.Notice ?? ''
-    if (normalized === (defaultValue ?? '')) {
-      return
-    }
-    await updateOption.mutateAsync({
-      key: 'Notice',
-      value: normalized,
-    })
-  }
+  const onSubmit = form.handleSubmit((values) => update.mutate(values))
 
   return (
     <SettingsSection title={t('System Notice')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={onSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={onSubmit}
+            isSaving={update.isPending}
+            isSaveDisabled={!form.formState.isDirty}
             saveLabel='Save notice'
           />
           <FormField
@@ -100,6 +104,53 @@ export function NoticeSection({ defaultValue }: NoticeSectionProps) {
               </FormItem>
             )}
           />
+          <SettingsControlGroup>
+            <FormField
+              control={form.control}
+              name='PopupNoticeEnabled'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <FormLabel>{t('Enable popup notice')}</FormLabel>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </SettingsSwitchItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='PopupNoticeSync'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <FormLabel>{t('Sync with system notice')}</FormLabel>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </SettingsSwitchItem>
+              )}
+            />
+            {!sync && (
+              <FormField
+                control={form.control}
+                name='PopupNoticeContent'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Popup notice content')}</FormLabel>
+                    <FormControl>
+                      <Textarea rows={8} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+          </SettingsControlGroup>
         </SettingsForm>
       </Form>
     </SettingsSection>
