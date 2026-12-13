@@ -27,10 +27,10 @@ import {
 const defaultBillingSettings: BillingSettings = {
   QuotaForNewUser: 0,
   PreConsumedQuota: 0,
-  QuotaForInviter: 0,
-  QuotaForInvitee: 0,
   TopUpLink: '',
   'general_setting.docs_link': '',
+  'quota_setting.aff_first_topup_percent': 10,
+  'quota_setting.aff_repeat_topup_percent': 5,
   'quota_setting.enable_free_model_pre_consume': true,
   AffEnabled: true,
   QuotaPerUnit: 500000,

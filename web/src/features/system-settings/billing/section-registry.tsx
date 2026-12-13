@@ -64,13 +64,15 @@ const BILLING_SECTIONS = [
         defaultValues={{
           QuotaForNewUser: settings.QuotaForNewUser,
           PreConsumedQuota: settings.PreConsumedQuota,
-          QuotaForInviter: settings.QuotaForInviter,
-          QuotaForInvitee: settings.QuotaForInvitee,
           TopUpLink: settings.TopUpLink,
           general_setting: {
             docs_link: settings['general_setting.docs_link'],
           },
           quota_setting: {
+            aff_first_topup_percent:
+              settings['quota_setting.aff_first_topup_percent'],
+            aff_repeat_topup_percent:
+              settings['quota_setting.aff_repeat_topup_percent'],
             enable_free_model_pre_consume:
               settings['quota_setting.enable_free_model_pre_consume'],
           },

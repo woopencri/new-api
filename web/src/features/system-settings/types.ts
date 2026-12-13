@@ -259,10 +259,10 @@ export type ModelSettings = {
 export type BillingSettings = {
   QuotaForNewUser: number
   PreConsumedQuota: number
-  QuotaForInviter: number
-  QuotaForInvitee: number
   TopUpLink: string
   'general_setting.docs_link': string
+  'quota_setting.aff_first_topup_percent': number
+  'quota_setting.aff_repeat_topup_percent': number
   'quota_setting.enable_free_model_pre_consume': boolean
   AffEnabled: boolean
   QuotaPerUnit: number

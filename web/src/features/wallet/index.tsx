@@ -345,7 +345,9 @@ export function Wallet(props: WalletProps) {
                     complianceConfirmed={
                       topupInfo?.payment_compliance_confirmed !== false
                     }
-                    loading={affiliateLoading}
+                    firstPercent={topupInfo?.aff_first_topup_percent}
+                    repeatPercent={topupInfo?.aff_repeat_topup_percent}
+                    loading={affiliateLoading || topupLoading}
                   />
                 )}
 

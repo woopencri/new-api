@@ -53,13 +53,13 @@ import { useUpdateOption } from '../hooks/use-update-option'
 const quotaSchema = z.object({
   QuotaForNewUser: z.coerce.number().min(0),
   PreConsumedQuota: z.coerce.number().min(0),
-  QuotaForInviter: z.coerce.number().min(0),
-  QuotaForInvitee: z.coerce.number().min(0),
   TopUpLink: z.string(),
   general_setting: z.object({
     docs_link: z.string(),
   }),
   quota_setting: z.object({
+    aff_first_topup_percent: z.number().min(0).max(100),
+    aff_repeat_topup_percent: z.number().min(0).max(100),
     enable_free_model_pre_consume: z.boolean(),
   }),
   AffEnabled: z.boolean(),
@@ -183,63 +183,48 @@ export function QuotaSettingsSection({
               )}
             />
 
-            <FormField
-              control={form.control}
-              name='QuotaForInviter'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Inviter Reward')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='number'
-                      value={field.value ?? ''}
-                      onChange={handleNumberChange(field.onChange)}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Quota granted to the inviter after the invited user completes a first top-up or redemption ({{formattedQuota}})',
-                      {
-                        formattedQuota: formatQuotaInputValue(field.value),
-                      }
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='QuotaForInvitee'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Invitee Reward')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='number'
-                      value={field.value ?? ''}
-                      onChange={handleNumberChange(field.onChange)}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Quota granted to the invited user after their first top-up or redemption ({{formattedQuota}})',
-                      {
-                        formattedQuota: formatQuotaInputValue(field.value),
-                      }
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {(
+              [
+                {
+                  name: 'quota_setting.aff_first_topup_percent',
+                  label: t('First top-up reward (%)'),
+                  description: t(
+                    'The inviter earns this share of the quota credited on the first successful top-up. Redemption codes do not count.'
+                  ),
+                },
+                {
+                  name: 'quota_setting.aff_repeat_topup_percent',
+                  label: t('Repeat top-up reward (%)'),
+                  description: t(
+                    'The inviter earns this share of every subsequent top-up, with no time or transaction limit.'
+                  ),
+                },
+              ] as const
+            ).map(({ name, label, description }) => (
+              <FormField
+                key={name}
+                control={form.control}
+                name={name}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{label}</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type='number'
+                        min={0}
+                        max={100}
+                        step='any'
+                        required
+                        onChange={handleNumberChange(field.onChange)}
+                      />
+                    </FormControl>
+                    <FormDescription>{description}</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ))}
 
             <SettingsFormGridItem span='full'>
               <FormField

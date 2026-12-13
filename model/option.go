@@ -141,8 +141,6 @@ func InitOptionMap() {
 	common.OptionMap["TurnstileSiteKey"] = ""
 	common.OptionMap["TurnstileSecretKey"] = ""
 	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
-	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
-	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
 	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
 	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
 	common.OptionMap["ModelRequestRateLimitCount"] = strconv.Itoa(setting.ModelRequestRateLimitCount)
@@ -224,7 +222,8 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == operation_setting.RequestRoutingOption || isNoticeOption(key) {
+	if key == operation_setting.RequestRoutingOption || isNoticeOption(key) ||
+		key == operation_setting.AffFirstTopUpPercentOption || key == operation_setting.AffRepeatTopUpPercentOption {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	// Save to database first
@@ -250,6 +249,13 @@ func UpdateOption(key string, value string) error {
 func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
+	}
+	for _, key := range []string{operation_setting.AffFirstTopUpPercentOption, operation_setting.AffRepeatTopUpPercentOption} {
+		if value, exists := values[key]; exists {
+			if _, err := operation_setting.ParseAffiliatePercent(value); err != nil {
+				return err
+			}
+		}
 	}
 	if value, exists := values[operation_setting.RequestRoutingOption]; exists {
 		if _, err := operation_setting.ParseRequestRoutingSetting(value); err != nil {
@@ -290,7 +296,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
-	if key == retiredThemeOptionKey {
+	if key == retiredThemeOptionKey || key == "QuotaForInviter" || key == "QuotaForInvitee" {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()
@@ -300,6 +306,11 @@ func updateOptionMap(key string, value string) (err error) {
 	defer common.OptionMapRWMutex.Unlock()
 	if key == operation_setting.RequestRoutingOption {
 		if err := operation_setting.UpdateRequestRoutingSetting(value); err != nil {
+			return err
+		}
+	}
+	if key == operation_setting.AffFirstTopUpPercentOption || key == operation_setting.AffRepeatTopUpPercentOption {
+		if _, err := operation_setting.ParseAffiliatePercent(value); err != nil {
 			return err
 		}
 	}
@@ -566,10 +577,6 @@ func updateOptionMap(key string, value string) (err error) {
 		common.TurnstileSecretKey = value
 	case "QuotaForNewUser":
 		common.QuotaForNewUser, _ = strconv.Atoi(value)
-	case "QuotaForInviter":
-		common.QuotaForInviter, _ = strconv.Atoi(value)
-	case "QuotaForInvitee":
-		common.QuotaForInvitee, _ = strconv.Atoi(value)
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

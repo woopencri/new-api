@@ -33,15 +33,6 @@ func isPaymentComplianceOptionKey(key string) bool {
 	return strings.HasPrefix(key, "payment_setting.compliance_")
 }
 
-func isPositiveOptionValue(value string) bool {
-	intValue, err := strconv.Atoi(strings.TrimSpace(value))
-	if err == nil {
-		return intValue > 0
-	}
-	floatValue, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	return err == nil && floatValue > 0
-}
-
 func collectModelNamesFromOptionValue(raw string, modelNames map[string]struct{}) {
 	if strings.TrimSpace(raw) == "" {
 		return
@@ -147,7 +138,16 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	case "QuotaForInviter", "QuotaForInvitee":
-		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
+		common.ApiErrorMsg(c, "固定邀请奖励已移除，请设置充值返利比例")
+		return
+	case operation_setting.AffFirstTopUpPercentOption, operation_setting.AffRepeatTopUpPercentOption:
+		rate, err := operation_setting.ParseAffiliatePercent(strings.TrimSpace(option.Value.(string)))
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		option.Value = strconv.FormatFloat(rate, 'f', -1, 64)
+		if rate > 0 && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
 			return
 		}

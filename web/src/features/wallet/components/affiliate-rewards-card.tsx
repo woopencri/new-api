@@ -40,6 +40,8 @@ interface AffiliateRewardsCardProps {
   user: UserWalletData | null
   affiliateLink: string
   onTransfer: () => void
+  firstPercent?: number
+  repeatPercent?: number
   complianceConfirmed?: boolean
   loading?: boolean
 }
@@ -48,6 +50,8 @@ export function AffiliateRewardsCard({
   user,
   affiliateLink,
   onTransfer,
+  firstPercent,
+  repeatPercent,
   complianceConfirmed = true,
   loading,
 }: AffiliateRewardsCardProps) {
@@ -76,11 +80,14 @@ export function AffiliateRewardsCard({
     <Card data-card-hover='false' className='bg-muted/20'>
       <CardHeader>
         <CardTitle>{t('Referral Program')}</CardTitle>
-        <CardDescription className='leading-relaxed'>
-          {t(
-            "Earn 10% of each of your invited users' first three top-ups or redemptions. Transfer accumulated rewards to your balance anytime."
-          )}
-        </CardDescription>
+        {firstPercent != null && repeatPercent != null && (
+          <CardDescription className='leading-relaxed'>
+            {t(
+              'Earn {{first}}% of the quota credited on each referral’s first top-up and {{repeat}}% on every later top-up for life. Redemption codes do not count. You can transfer rewards to your balance.',
+              { first: firstPercent, repeat: repeatPercent }
+            )}
+          </CardDescription>
+        )}
         <CardAction>
           <IconBadge tone='chart-3'>
             <Share2 />

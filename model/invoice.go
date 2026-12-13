@@ -115,20 +115,9 @@ func CalculateInvoiceFee(topUp *TopUp) (feeAmount float64, feeQuota int, err err
 	ratio := decimal.NewFromFloat(config.FeePercent).Div(decimal.NewFromInt(100))
 	feeAmount, _ = decimal.NewFromFloat(topUp.Money).Mul(ratio).Float64()
 
-	// Match the quota actually credited by each payment provider. Most providers
-	// store Amount in wallet currency units; Creem already stores raw quota,
-	// while Stripe credits Money after applying its group ratio.
-	creditedQuota := decimal.NewFromInt(topUp.Amount)
-	provider := topUp.PaymentProvider
-	if provider == "" {
-		provider = topUp.PaymentMethod
-	}
-	switch provider {
-	case PaymentProviderCreem:
-	case PaymentProviderStripe:
-		creditedQuota = decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-	default:
-		creditedQuota = creditedQuota.Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	creditedQuota, err := topUp.creditedQuota()
+	if err != nil {
+		return 0, 0, err
 	}
 	// Round up to the smallest quota unit so a positive fee cannot become free.
 	feeQuota, clamp := common.QuotaFromDecimalChecked(creditedQuota.Mul(ratio).Ceil())

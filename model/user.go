@@ -10,7 +10,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
@@ -99,11 +98,11 @@ type User struct {
 	Group            string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode          string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount         int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota         int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota  int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	AffQuota         int                        `json:"aff_quota" gorm:"type:bigint;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota  int                        `json:"aff_history_quota" gorm:"type:bigint;default:0;column:aff_history"` // 邀请历史额度
 	InviterId        int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	AffRebateCount   int                        `json:"-" gorm:"type:int;default:0;column:aff_rebate_count"` // 已结算的邀请返利次数
-	AffPendingReward bool                       `json:"-" gorm:"column:aff_pending_reward"`                  // 邀请奖励待发放：被邀请人首次充值/兑换后发放
+	AffPendingReward bool                       `json:"-" gorm:"column:aff_pending_reward"`                  // 等待被邀请人首次充值
 	DeletedAt        gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId        string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting          string                     `json:"setting" gorm:"type:text;column:setting"`
@@ -492,75 +491,6 @@ func HardDeleteUserById(id int) error {
 	return user.HardDelete()
 }
 
-const (
-	maxAffiliateRebateCount = 3
-	affiliateRebateRate     = 0.10
-)
-
-// SettleAffReward 在被邀请人每次充值或兑换码兑换成功后结算返利。
-// 前三次有效到账事件计数，返利为到账额度的 10%。结算与计数在同一事务中完成，
-// 并锁定双方用户，保证重复回调和并发请求不会重复发放。
-func SettleAffReward(userId int, creditedQuota int) {
-	if userId == 0 || !operation_setting.IsPaymentComplianceConfirmed() {
-		return
-	}
-	if creditedQuota <= 0 {
-		return
-	}
-
-	var inviterId, rebate, rebateCount int
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		var invitee User
-		if err := lockForUpdate(tx).Select("id", "inviter_id", "aff_rebate_count", "aff_pending_reward").First(&invitee, "id = ?", userId).Error; err != nil {
-			return err
-		}
-		if invitee.InviterId == 0 || invitee.AffRebateCount >= maxAffiliateRebateCount {
-			return nil
-		}
-
-		var inviter User
-		if err := lockForUpdate(tx).Select("id").First(&inviter, "id = ?", invitee.InviterId).Error; err != nil {
-			return err
-		}
-		var clamp *common.QuotaClamp
-		rebate, clamp = common.QuotaRoundChecked(float64(creditedQuota) * affiliateRebateRate)
-		if clamp != nil {
-			common.SysError("affiliate rebate rejected: " + clamp.Error())
-			return nil
-		}
-		updates := map[string]interface{}{
-			"aff_rebate_count":   gorm.Expr("aff_rebate_count + ?", 1),
-			"aff_pending_reward": false,
-		}
-		if err := tx.Model(&User{}).Where("id = ?", invitee.Id).Updates(updates).Error; err != nil {
-			return err
-		}
-		inviterUpdates := map[string]interface{}{}
-		if invitee.AffRebateCount == 0 {
-			inviterUpdates["aff_count"] = gorm.Expr("aff_count + ?", 1)
-		}
-		if rebate > 0 {
-			inviterUpdates["aff_quota"] = gorm.Expr("aff_quota + ?", rebate)
-			inviterUpdates["aff_history"] = gorm.Expr("aff_history + ?", rebate)
-		}
-		if len(inviterUpdates) > 0 {
-			if err := tx.Model(&User{}).Where("id = ?", inviter.Id).Updates(inviterUpdates).Error; err != nil {
-				return err
-			}
-		}
-		inviterId = inviter.Id
-		rebateCount = invitee.AffRebateCount + 1
-		return nil
-	})
-	if err != nil {
-		common.SysError("failed to settle aff reward: " + err.Error())
-		return
-	}
-	if inviterId != 0 && rebate > 0 {
-		RecordLog(inviterId, LogTypeSystem, fmt.Sprintf("邀请用户第%d次充值或兑换返利 %s", rebateCount, logger.LogQuota(rebate)))
-	}
-}
-
 func (user *User) TransferAffQuotaToQuota(quota int) error {
 	// 检查quota是否小于最小额度
 	if float64(quota) < common.QuotaPerUnit {
@@ -585,6 +515,9 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 		return errors.New("邀请额度不足！")
 	}
 
+	if quota <= 0 || quota > common.MaxQuota || user.Quota > common.MaxQuota-quota {
+		return errors.New("转入额度超出余额范围")
+	}
 	// 更新用户额度
 	user.AffQuota -= quota
 	user.Quota += quota
@@ -594,8 +527,13 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 		return err
 	}
 
-	// 提交事务
-	return tx.Commit().Error
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+	if err := invalidateUserCache(user.Id); err != nil {
+		common.SysError("failed to invalidate referral transfer cache: " + err.Error())
+	}
+	return nil
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
@@ -698,7 +636,6 @@ func (user *User) finishInsert(inviterId int) {
 	if common.QuotaForNewUser > 0 {
 		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
 	}
-	// 邀请奖励延迟到被邀请人首次充值/兑换成功后发放，见 SettleAffReward
 }
 
 func (user *User) FinishInsert(inviterId int) {
@@ -707,7 +644,7 @@ func (user *User) FinishInsert(inviterId int) {
 
 // InsertWithTx inserts a new user within an existing transaction.
 // This is used for OAuth registration where user creation and binding need to be atomic.
-// Post-creation tasks (sidebar config, logs, inviter rewards) are handled after the transaction commits.
+// Post-creation tasks (sidebar config, logs) are handled after the transaction commits.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
 		if err := user.prepareForInsert(tx); err != nil {
@@ -749,7 +686,6 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 	if common.QuotaForNewUser > 0 {
 		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
 	}
-	// 邀请奖励延迟到被邀请人首次充值/兑换成功后发放，见 SettleAffReward
 }
 
 func (user *User) Update(updatePassword bool) error {
@@ -798,7 +734,10 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 			return err
 		}
 	}
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "auth_version").Updates(newUser).Error; err != nil {
+	if err = tx.Model(&current).Omit(
+		"quota", "used_quota", "request_count", "auth_version",
+		"aff_quota", "aff_history", "aff_count", "aff_pending_reward", "aff_rebate_count",
+	).Updates(newUser).Error; err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error
