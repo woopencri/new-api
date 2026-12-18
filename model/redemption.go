@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -140,6 +141,14 @@ func Redeem(key string, userId int) (quota int, err error) {
 	}
 	if userId == 0 {
 		return 0, errors.New("无效的 user id")
+	}
+	key = strings.TrimSpace(key)
+	if len(key) < 32 && marketingCodePattern.MatchString(key) {
+		quota, err := redeemMarketingCode(key, userId)
+		// Older deployments may have imported short one-time codes.
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return quota, err
+		}
 	}
 	redemption := &Redemption{}
 

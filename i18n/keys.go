@@ -59,6 +59,8 @@ const (
 
 // Redemption related messages
 const (
+	MsgMarketingAudience           = "redemption.campaign_audience"
+	MsgMarketingConflict           = "redemption.campaign_conflict"
 	MsgRedemptionNameLength        = "redemption.name_length"
 	MsgRedemptionCountPositive     = "redemption.count_positive"
 	MsgRedemptionCountMax          = "redemption.count_max"

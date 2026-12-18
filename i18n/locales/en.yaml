@@ -49,6 +49,8 @@ token.status_unavailable: "This token status is unavailable"
 token.db_error: "Invalid token, database query error, please contact administrator"
 
 # Redemption messages
+redemption.campaign_audience: "Check the allowlist (up to 10,000 entries). Each user ID or email must match one account."
+redemption.campaign_conflict: "This campaign code already exists."
 redemption.name_length: "Redemption code name length must be between 1-20"
 redemption.count_positive: "Redemption code count must be greater than 0"
 redemption.count_max: "Maximum 100 redemption codes can be generated at once"

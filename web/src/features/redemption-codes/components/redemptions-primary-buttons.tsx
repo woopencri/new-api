@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -28,11 +28,14 @@ import { deleteInvalidRedemptions } from '../api'
 import { ERROR_MESSAGES } from '../constants'
 import { useRedemptions } from './redemptions-provider'
 
+const CampaignDialog = lazy(() => import('./campaign-dialog'))
+
 export function RedemptionsPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen, triggerRefresh } = useRedemptions()
   const [showDeleteInvalidConfirm, setShowDeleteInvalidConfirm] =
     useState(false)
+  const [showCampaigns, setShowCampaigns] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
 
   const handleDeleteInvalid = async () => {
@@ -67,12 +70,24 @@ export function RedemptionsPrimaryButtons() {
           <Trash2 className='text-destructive h-4 w-4' />
           {t('Delete Invalid')}
         </Button>
+        <Button
+          size='sm'
+          variant='outline'
+          onClick={() => setShowCampaigns(true)}
+        >
+          {t('Campaign codes')}
+        </Button>
         <Button size='sm' onClick={() => setOpen('create')}>
           <Plus className='h-4 w-4' />
           {t('Create Code')}
         </Button>
       </div>
 
+      {showCampaigns && (
+        <Suspense fallback={<span role='status'>{t('Loading...')}</span>}>
+          <CampaignDialog onClose={() => setShowCampaigns(false)} />
+        </Suspense>
+      )}
       <ConfirmDialog
         destructive
         open={showDeleteInvalidConfirm}

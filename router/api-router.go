@@ -276,6 +276,10 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			redemptionRoute.GET("/", controller.GetAllRedemptions)
 			redemptionRoute.GET("/search", controller.SearchRedemptions)
+			redemptionRoute.GET("/campaigns", controller.GetMarketingCodes)
+			redemptionRoute.GET("/campaigns/:id/claims", controller.GetMarketingCodes)
+			redemptionRoute.POST("/campaigns", controller.CreateMarketingCode)
+			redemptionRoute.PUT("/campaigns/:id", controller.SetMarketingCodeEnabled)
 			redemptionRoute.GET("/:id", controller.GetRedemption)
 			redemptionRoute.POST("/", controller.AddRedemption)
 			redemptionRoute.PUT("/", controller.UpdateRedemption)
