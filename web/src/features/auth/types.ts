@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { CCSwitchSettings } from '@/lib/cc-switch'
 import type { AuthBundle } from '@/stores/auth-store'
 
 // ============================================================================
@@ -141,6 +142,8 @@ export interface SystemStatus {
   version?: string
   system_name?: string
   logo?: string
+  server_address?: string
+  cc_switch?: CCSwitchSettings
   github_oauth?: boolean
   github_client_id?: string
   discord_oauth?: boolean

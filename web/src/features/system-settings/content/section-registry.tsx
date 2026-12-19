@@ -20,6 +20,7 @@ import type { ContentSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { AnnouncementsSection } from './announcements-section'
 import { ApiInfoSection } from './api-info-section'
+import { CCSwitchSection } from './cc-switch-section'
 import { ChatSettingsSection } from './chat-settings-section'
 import { DashboardSection } from './dashboard-section'
 import { DrawingSettingsSection } from './drawing-settings-section'
@@ -98,6 +99,13 @@ const CONTENT_SECTIONS = [
     titleKey: 'Chat Presets',
     build: (settings: ContentSettings) => (
       <ChatSettingsSection defaultValue={settings.Chats} />
+    ),
+  },
+  {
+    id: 'cc-switch',
+    titleKey: 'CC Switch',
+    build: (settings: ContentSettings) => (
+      <CCSwitchSection value={settings.CCSwitchSettings} />
     ),
   },
   {

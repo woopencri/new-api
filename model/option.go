@@ -128,6 +128,7 @@ func InitOptionMap() {
 	common.OptionMap["WaffoPancakeProductID"] = setting.WaffoPancakeProductID
 	common.OptionMap["TopupGroupRatio"] = common.TopupGroupRatio2JSONString()
 	common.OptionMap["Chats"] = setting.Chats2JsonString()
+	common.OptionMap[system_setting.CCSwitchOption] = "{}"
 	common.OptionMap["AutoGroups"] = setting.AutoGroups2JsonString()
 	common.OptionMap["DefaultUseAutoGroup"] = strconv.FormatBool(setting.DefaultUseAutoGroup)
 	common.OptionMap["PayMethods"] = operation_setting.PayMethods2JsonString()
@@ -222,7 +223,7 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == operation_setting.RequestRoutingOption || isNoticeOption(key) ||
+	if key == operation_setting.RequestRoutingOption || key == system_setting.CCSwitchOption || isNoticeOption(key) ||
 		key == operation_setting.AffFirstTopUpPercentOption || key == operation_setting.AffRepeatTopUpPercentOption {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}

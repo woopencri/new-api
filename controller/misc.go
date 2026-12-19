@@ -49,6 +49,7 @@ func GetStatus(c *gin.Context) {
 
 	passkeySetting := system_setting.GetPasskeySettings()
 	legalSetting := system_setting.GetLegalSettings()
+	ccSwitch, _ := system_setting.ParseCCSwitchSettings(common.OptionMap[system_setting.CCSwitchOption])
 
 	data := gin.H{
 		"version":                     common.Version,
@@ -87,6 +88,7 @@ func GetStatus(c *gin.Context) {
 		"default_collapse_sidebar":      common.DefaultCollapseSidebar,
 		"mj_notify_enabled":             setting.MjNotifyEnabled,
 		"chats":                         setting.Chats,
+		"cc_switch":                     ccSwitch,
 		"demo_site_enabled":             operation_setting.DemoSiteEnabled,
 		"self_use_mode_enabled":         operation_setting.SelfUseModeEnabled,
 		"aff_enabled":                   operation_setting.AffEnabled,

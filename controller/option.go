@@ -132,6 +132,18 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case system_setting.CCSwitchOption:
+		settings, err := system_setting.ParseCCSwitchSettings(option.Value.(string))
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		value, err := common.Marshal(settings)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		option.Value = string(value)
 	case operation_setting.RequestRoutingOption:
 		if _, err := operation_setting.ParseRequestRoutingSetting(option.Value.(string)); err != nil {
 			common.ApiError(c, err)
