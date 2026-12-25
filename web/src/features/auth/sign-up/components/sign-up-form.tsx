@@ -54,6 +54,8 @@ import { isAuthBundle } from '@/lib/api'
 import { getServerErrorMessageKey } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { RegistrationCap } from './registration-cap'
+
 export function SignUpForm({
   className,
   ...props
@@ -65,10 +67,12 @@ export function SignUpForm({
   const [wechatCode, setWeChatCode] = useState('')
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
+  const [widgetKey, setWidgetKey] = useState(0)
+  const [capToken, setCapToken] = useState('')
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
+  const capEnabled = !!status?.registration_cap
   const {
     isTurnstileEnabled,
     turnstileSiteKey,
@@ -83,8 +87,9 @@ export function SignUpForm({
     isActive,
     sendCode,
   } = useEmailVerification({
+    capToken,
     turnstileToken,
-    validateTurnstile,
+    validateTurnstile: capEnabled ? undefined : validateTurnstile,
   })
 
   const form = useForm<z.infer<typeof registerFormSchema>>({
@@ -108,6 +113,10 @@ export function SignUpForm({
     true
   const hasWeChatLogin = Boolean(status?.wechat_login)
   const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
+  const canSendCode = capEnabled ? !!capToken : turnstileReady
+  const canRegister = capEnabled
+    ? emailVerificationRequired || !!capToken
+    : turnstileReady
 
   const wechatQrCodeUrl = useMemo(() => {
     return (
@@ -156,18 +165,24 @@ export function SignUpForm({
       }
     }
 
-    if (!validateTurnstile()) return
+    if (!canRegister) {
+      toast.info(t('Please complete the security check to continue.'))
+      return
+    }
 
     setIsLoading(true)
     try {
-      const res = await register({
-        username: data.username,
-        password: data.password,
-        email: data.email || undefined,
-        verification_code: verificationCode || undefined,
-        aff_code: getAffiliateCode(),
-        turnstile: turnstileToken,
-      })
+      const res = await register(
+        {
+          username: data.username,
+          password: data.password,
+          email: data.email || undefined,
+          verification_code: verificationCode || undefined,
+          aff_code: getAffiliateCode(),
+          turnstile: turnstileToken,
+        },
+        capEnabled && !emailVerificationRequired ? capToken : undefined
+      )
 
       if (res?.success) {
         toast.success(t('Account created! Please sign in'))
@@ -179,13 +194,20 @@ export function SignUpForm({
       // Errors are handled by global interceptor
     } finally {
       setIsLoading(false)
+      if (capEnabled && !emailVerificationRequired) {
+        setCapToken('')
+        setWidgetKey((current) => current + 1)
+      }
     }
   }
 
   async function handleSendVerificationCode() {
-    if (await sendCode(emailValue || '')) {
+    if (!canSendCode) return
+    const sent = await sendCode(emailValue || '')
+    if (capEnabled || sent) {
+      setCapToken('')
       setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
+      setWidgetKey((current) => current + 1)
     }
   }
 
@@ -336,7 +358,7 @@ export function SignUpForm({
                   isSendingCode ||
                   isActive ||
                   !emailValue ||
-                  !turnstileReady
+                  !canSendCode
                 }
                 onClick={handleSendVerificationCode}
               >
@@ -346,11 +368,13 @@ export function SignUpForm({
           </>
         )}
 
-        {/* Turnstile */}
-        {isTurnstileEnabled && (
+        {capEnabled && !isActive && (
+          <RegistrationCap key={widgetKey} onToken={setCapToken} />
+        )}
+        {!capEnabled && isTurnstileEnabled && (
           <div className='mt-2'>
             <Turnstile
-              key={turnstileWidgetKey}
+              key={widgetKey}
               siteKey={turnstileSiteKey}
               onVerify={setTurnstileToken}
             />
@@ -371,7 +395,7 @@ export function SignUpForm({
           disabled={
             isLoading ||
             (requiresLegalConsent && !agreedToLegal) ||
-            !turnstileReady
+            !canRegister
           }
         >
           {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}

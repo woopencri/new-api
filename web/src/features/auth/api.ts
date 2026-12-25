@@ -181,8 +181,12 @@ export async function telegramLogin(
 // ----------------------------------------------------------------------------
 
 // User registration
-export async function register(payload: RegisterPayload): Promise<ApiResponse> {
+export async function register(
+  payload: RegisterPayload,
+  capToken?: string
+): Promise<ApiResponse> {
   const res = await api.post(`/api/user/register`, payload, {
+    headers: capToken ? { 'X-Cap-Token': capToken } : undefined,
     params: { turnstile: payload.turnstile ?? '' },
   })
   return res.data
@@ -191,9 +195,13 @@ export async function register(payload: RegisterPayload): Promise<ApiResponse> {
 // Send email verification code
 export async function sendEmailVerification(
   email: string,
-  turnstile?: string
+  turnstile?: string,
+  capToken?: string
 ): Promise<ApiResponse> {
   const res = await api.get('/api/verification', {
+    headers: capToken ? { 'X-Cap-Token': capToken } : undefined,
+    disableDuplicate: !!capToken,
+    skipBusinessError: true,
     params: { email, turnstile },
   })
   return res.data

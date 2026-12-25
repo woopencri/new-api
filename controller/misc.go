@@ -72,6 +72,7 @@ func GetStatus(c *gin.Context) {
 		"wechat_login":                common.WeChatAuthEnabled,
 		"server_address":              system_setting.ServerAddress,
 		"turnstile_check":             common.TurnstileCheckEnabled,
+		"registration_cap":            common.CapSiteURL != "",
 		"turnstile_site_key":          common.TurnstileSiteKey,
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"quota_per_unit":              common.QuotaPerUnit,
@@ -238,6 +239,14 @@ func GetHomePageContent(c *gin.Context) {
 }
 
 func SendEmailVerification(c *gin.Context) {
+	sendEmailVerification(c, true)
+}
+
+func SendBindingEmailVerification(c *gin.Context) {
+	sendEmailVerification(c, false)
+}
+
+func sendEmailVerification(c *gin.Context, registration bool) {
 	email := model.NormalizeEmail(c.Query("email"))
 	if err := common.Validate.Var(email, "required,email"); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
@@ -280,12 +289,23 @@ func SendEmailVerification(c *gin.Context) {
 		}
 	}
 
+	purpose := common.EmailVerificationPurpose
+	if registration && common.CapSiteURL != "" {
+		if !common.RegisterEnabled || !common.PasswordRegisterEnabled || !common.EmailVerificationEnabled {
+			common.ApiErrorI18n(c, i18n.MsgUserRegisterDisabled)
+			return
+		}
+		if !verifyRegistrationCap(c, "email:"+email) {
+			return
+		}
+		purpose = common.CapRegistrationPurpose
+	}
 	if model.IsEmailAlreadyTaken(email) {
 		common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
 		return
 	}
 	code := common.GenerateVerificationCode(6)
-	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
+	common.RegisterVerificationCodeWithKey(email, code, purpose)
 	subject := fmt.Sprintf("%s邮箱验证邮件", common.SystemName)
 	content := fmt.Sprintf("<p>您好，你正在进行%s邮箱验证。</p>"+
 		"<p>您的验证码为: <strong>%s</strong></p>"+

@@ -71,6 +71,17 @@ export default defineConfig(({ envMode }) => {
       proxy: devProxy,
     },
     output: {
+      // Keep Cap's worker dependencies on the registration page's own origin.
+      copy: [
+        {
+          from: 'node_modules/@cap.js/wasm/browser/*.wasm',
+          to: 'static/cap/0.0.8/[name][ext]',
+        },
+        {
+          from: 'node_modules/pako/dist/pako_inflate.min.js',
+          to: 'static/cap/2.1.0/pako_inflate.min.js',
+        },
+      ],
       // Production optimizations
       minify: isProd,
       target: 'web',

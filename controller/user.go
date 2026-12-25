@@ -228,12 +228,19 @@ func Register(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
 	}
+	purpose := common.EmailVerificationPurpose
+	if common.CapSiteURL != "" {
+		purpose = common.CapRegistrationPurpose
+		if !common.EmailVerificationEnabled && !verifyRegistrationCap(c, "username:"+user.Username) {
+			return
+		}
+	}
 	if common.EmailVerificationEnabled {
 		if user.Email == "" || user.VerificationCode == "" {
 			common.ApiErrorI18n(c, i18n.MsgUserEmailVerificationRequired)
 			return
 		}
-		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
+		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, purpose) {
 			common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 			return
 		}
@@ -281,6 +288,9 @@ func Register(c *gin.Context) {
 		return
 	}
 
+	if cleanUser.Email != "" {
+		common.DeleteKey(cleanUser.Email, purpose)
+	}
 	// 获取插入后的用户ID
 	var insertedUser model.User
 	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {

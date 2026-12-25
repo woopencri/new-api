@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,9 @@ import (
 )
 
 var (
+	// Set together at startup. The URL includes the registration site key.
+	CapSiteURL   string
+	CapSecretKey string
 	Port         = flag.Int("port", 3000, "the listening port")
 	PrintVersion = flag.Bool("version", false, "print version and exit")
 	PrintHelp    = flag.Bool("help", false, "print help and exit")
@@ -45,6 +49,16 @@ func InitEnv() {
 	if *PrintHelp {
 		printHelp()
 		os.Exit(0)
+	}
+
+	CapSiteURL = strings.TrimRight(strings.TrimSpace(os.Getenv("CAP_SITE_URL")), "/")
+	CapSecretKey = strings.TrimSpace(os.Getenv("CAP_SECRET_KEY"))
+	if CapSiteURL != "" || CapSecretKey != "" {
+		u, err := url.Parse(CapSiteURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+			u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path == "" || CapSecretKey == "" {
+			log.Fatal("Set both CAP_SITE_URL (including the site key) and CAP_SECRET_KEY for registration verification")
+		}
 	}
 
 	if os.Getenv("SESSION_SECRET") != "" {

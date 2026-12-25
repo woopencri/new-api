@@ -15,6 +15,7 @@ type verificationValue struct {
 
 const (
 	EmailVerificationPurpose = "v"
+	CapRegistrationPurpose   = "cap-register:"
 	PasswordResetPurpose     = "r"
 )
 
