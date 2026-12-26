@@ -105,7 +105,11 @@ const AUTH_SECTIONS = [
     titleKey: 'Bot Protection',
     build: (settings: AuthSettings) => (
       <BotProtectionSection
+        hasCapSecret={settings.RegistrationCapHasSecret}
         defaultValues={{
+          RegistrationCapEnabled: settings.RegistrationCapEnabled,
+          RegistrationCapSiteURL: settings.RegistrationCapSiteURL,
+          RegistrationCapSecretKey: '',
           TurnstileCheckEnabled: settings.TurnstileCheckEnabled,
           TurnstileSiteKey: settings.TurnstileSiteKey,
           TurnstileSecretKey: settings.TurnstileSecretKey,

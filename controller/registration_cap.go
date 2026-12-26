@@ -7,12 +7,14 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
 func RegistrationCap(c *gin.Context) {
-	if common.CapSiteURL == "" || !common.RegisterEnabled || !common.PasswordRegisterEnabled {
+	cfg := common.RegistrationCapSettings()
+	if !cfg.Enabled || cfg.SiteURL == "" || !common.RegisterEnabled || !common.PasswordRegisterEnabled {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -24,7 +26,7 @@ func RegistrationCap(c *gin.Context) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	res, err := service.CapChallengeRequest(c.Request.Context(), redeem, c.ClientIP(), c.Request.UserAgent(), c.GetHeader("Origin"), body)
+	res, err := service.CapChallengeRequest(c.Request.Context(), cfg.SiteURL, redeem, c.ClientIP(), c.Request.UserAgent(), c.GetHeader("Origin"), body)
 	if err != nil {
 		c.AbortWithStatus(http.StatusBadGateway)
 		return
@@ -42,7 +44,7 @@ func RegistrationCap(c *gin.Context) {
 }
 
 func verifyRegistrationCap(c *gin.Context, identity string) bool {
-	valid, err := service.VerifyRegistrationCap(c.Request.Context(), c.GetHeader("X-Cap-Token"), c.ClientIP(), identity)
+	valid, err := service.VerifyRegistrationCap(c.Request.Context(), middleware.RegistrationCapConfig(c), c.GetHeader("X-Cap-Token"), c.ClientIP(), identity)
 	if err != nil {
 		logger.LogWarn(c.Request.Context(), "Cap registration verification unavailable")
 	}

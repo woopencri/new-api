@@ -44,6 +44,7 @@ func TestStatus(c *gin.Context) {
 func GetStatus(c *gin.Context) {
 
 	cs := console_setting.GetConsoleSetting()
+	capEnabled := common.RegistrationCapSettings().Enabled
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 
@@ -72,7 +73,7 @@ func GetStatus(c *gin.Context) {
 		"wechat_login":                common.WeChatAuthEnabled,
 		"server_address":              system_setting.ServerAddress,
 		"turnstile_check":             common.TurnstileCheckEnabled,
-		"registration_cap":            common.CapSiteURL != "",
+		"registration_cap":            capEnabled,
 		"turnstile_site_key":          common.TurnstileSiteKey,
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"quota_per_unit":              common.QuotaPerUnit,
@@ -290,7 +291,7 @@ func sendEmailVerification(c *gin.Context, registration bool) {
 	}
 
 	purpose := common.EmailVerificationPurpose
-	if registration && common.CapSiteURL != "" {
+	if registration && middleware.RegistrationCapConfig(c).Enabled {
 		if !common.RegisterEnabled || !common.PasswordRegisterEnabled || !common.EmailVerificationEnabled {
 			common.ApiErrorI18n(c, i18n.MsgUserRegisterDisabled)
 			return

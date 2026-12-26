@@ -44,6 +44,9 @@ import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const botProtectionSchema = z.object({
+  RegistrationCapEnabled: z.boolean(),
+  RegistrationCapSiteURL: z.string().trim(),
+  RegistrationCapSecretKey: z.string().trim(),
   TurnstileCheckEnabled: z.boolean(),
   TurnstileSiteKey: z.string().optional(),
   TurnstileSecretKey: z.string().optional(),
@@ -52,10 +55,12 @@ const botProtectionSchema = z.object({
 type BotProtectionFormValues = z.infer<typeof botProtectionSchema>
 
 type BotProtectionSectionProps = {
+  hasCapSecret: boolean
   defaultValues: BotProtectionFormValues
 }
 
 export function BotProtectionSection({
+  hasCapSecret,
   defaultValues,
 }: BotProtectionSectionProps) {
   const { t } = useTranslation()
@@ -71,13 +76,55 @@ export function BotProtectionSection({
   }, [defaultValues, form])
 
   const onSubmit = async (data: BotProtectionFormValues) => {
-    const updates = Object.entries(data).filter(
-      ([key, value]) =>
-        value !== defaultValues[key as keyof BotProtectionFormValues]
-    )
-
-    for (const [key, value] of updates) {
-      await updateOption.mutateAsync({ key, value: value ?? '' })
+    const enabled = data.RegistrationCapEnabled
+    const site = data.RegistrationCapSiteURL.replace(/\/+$/, '')
+    const secret = data.RegistrationCapSecretKey
+    const changedSite = site !== defaultValues.RegistrationCapSiteURL
+    if (
+      changedSite ||
+      secret ||
+      enabled !== defaultValues.RegistrationCapEnabled
+    ) {
+      if (site || enabled || secret || hasCapSecret) {
+        const parsed = z.url({ protocol: /^https?$/ }).safeParse(site)
+        const url = parsed.success ? new URL(parsed.data) : null
+        if (
+          !url ||
+          url.pathname === '/' ||
+          url.username ||
+          url.password ||
+          /[?#\\]/.test(site)
+        ) {
+          form.setError('RegistrationCapSiteURL', {
+            message: t('Enter the full Cap site URL including the site key.'),
+          })
+          return
+        }
+        if (!secret && (changedSite || !hasCapSecret)) {
+          form.setError('RegistrationCapSecretKey', {
+            message: t('Enter the secret key for this Cap site.'),
+          })
+          return
+        }
+      }
+      const result = await updateOption.mutateAsync({
+        key: 'RegistrationCapSecret',
+        value: JSON.stringify({ enabled, site_url: site, secret_key: secret }),
+      })
+      if (!result.success) return
+      form.resetField('RegistrationCapSecretKey')
+    }
+    for (const key of [
+      'TurnstileSiteKey',
+      'TurnstileSecretKey',
+      'TurnstileCheckEnabled',
+    ] as const) {
+      if (data[key] === defaultValues[key]) continue
+      const result = await updateOption.mutateAsync({
+        key,
+        value: data[key] ?? '',
+      })
+      if (!result.success) return
     }
   }
 
@@ -87,7 +134,76 @@ export function BotProtectionSection({
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={form.formState.isSubmitting || updateOption.isPending}
+          />
+          <FormField
+            control={form.control}
+            name='RegistrationCapEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Enable Cap for registration')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Cap takes priority over Turnstile for password registration. Changes apply without restarting.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='RegistrationCapSiteURL'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Cap site URL')}</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder='http://cap-captcha:3000/your-site-key'
+                    autoComplete='off'
+                    {...field}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t('Enter the full Cap site URL including the site key.')}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='RegistrationCapSecretKey'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Cap secret key')}</FormLabel>
+                <FormControl>
+                  <Input
+                    type='password'
+                    autoComplete='new-password'
+                    placeholder={
+                      hasCapSecret
+                        ? t('Leave blank to keep the existing key')
+                        : t('Enter the secret key for this Cap site.')
+                    }
+                    {...field}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Use the site secret from Cap. Enter it again when changing the site URL.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
           />
           <FormField
             control={form.control}

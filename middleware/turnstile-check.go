@@ -12,6 +12,28 @@ type turnstileCheckResponse struct {
 	Success bool `json:"success"`
 }
 
+// Pin the provider for the entire request, including the controller's code check.
+func RegistrationCheck() gin.HandlerFunc {
+	turnstile := TurnstileCheck()
+	return func(c *gin.Context) {
+		if !RegistrationCapConfig(c).Enabled {
+			turnstile(c)
+			return
+		}
+		c.Next()
+	}
+}
+
+func RegistrationCapConfig(c *gin.Context) common.CapSettings {
+	const key = "registration_cap_config"
+	if value, ok := c.Get(key); ok {
+		return value.(common.CapSettings)
+	}
+	cfg := common.RegistrationCapSettings()
+	c.Set(key, cfg)
+	return cfg
+}
+
 func TurnstileCheck() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if common.TurnstileCheckEnabled {

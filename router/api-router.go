@@ -1,7 +1,6 @@
 package router
 
 import (
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 
@@ -40,13 +39,8 @@ func SetApiRouter(router *gin.Engine) {
 			perfMetricsRoute.GET("", controller.GetPerfMetrics)
 		}
 		apiRouter.GET("/rankings", middleware.HeaderNavModuleAuth("rankings"), controller.GetRankings)
-		registrationCheck := middleware.TurnstileCheck()
-		if common.CapSiteURL != "" {
-			// The registration controllers verify Cap once, when issuing the email code
-			// or on registration itself when email verification is disabled.
-			registrationCheck = (*gin.Context).Next
-			apiRouter.POST("/registration/cap/:step", anonymousRequestBodyLimit, controller.RegistrationCap)
-		}
+		registrationCheck := middleware.RegistrationCheck()
+		apiRouter.POST("/registration/cap/:step", anonymousRequestBodyLimit, controller.RegistrationCap)
 		apiRouter.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.DisableCache(), registrationCheck, controller.SendEmailVerification)
 		apiRouter.GET("/reset_password", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
 		apiRouter.POST("/user/reset", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ResetPassword)

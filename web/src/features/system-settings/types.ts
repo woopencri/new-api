@@ -163,6 +163,9 @@ export type AuthSettings = {
   TurnstileCheckEnabled: boolean
   TurnstileSiteKey: string
   TurnstileSecretKey: string
+  RegistrationCapEnabled: boolean
+  RegistrationCapSiteURL: string
+  RegistrationCapHasSecret: boolean
   'passkey.enabled': boolean
   'passkey.rp_display_name': string
   'passkey.rp_id': string

@@ -223,7 +223,7 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == operation_setting.RequestRoutingOption || key == system_setting.CCSwitchOption || isNoticeOption(key) ||
+	if key == common.RegistrationCapOption || key == operation_setting.RequestRoutingOption || key == system_setting.CCSwitchOption || isNoticeOption(key) ||
 		key == operation_setting.AffFirstTopUpPercentOption || key == operation_setting.AffRepeatTopUpPercentOption {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}

@@ -18,12 +18,12 @@ var capHTTP = &http.Client{
 
 // Only the challenge and redeem endpoints are public. Never forward cookies,
 // authorization, proxy headers or arbitrary client-controlled paths.
-func CapChallengeRequest(ctx context.Context, redeem bool, clientIP, userAgent, origin string, body io.Reader) (*http.Response, error) {
+func CapChallengeRequest(ctx context.Context, siteURL string, redeem bool, clientIP, userAgent, origin string, body io.Reader) (*http.Response, error) {
 	path := "/challenge?action=register"
 	if redeem {
 		path = "/redeem"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, common.CapSiteURL+path, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, siteURL+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -40,24 +40,24 @@ func CapChallengeRequest(ctx context.Context, redeem bool, clientIP, userAgent, 
 
 // VerifyRegistrationCap consumes a single-use token for this registration site.
 // Use a stable pseudonym for account observation without sending the email.
-func VerifyRegistrationCap(ctx context.Context, token, clientIP, identity string) (bool, error) {
-	if token == "" || len(token) > 2048 || common.CapSiteURL == "" || common.CapSecretKey == "" {
+func VerifyRegistrationCap(ctx context.Context, cfg common.CapSettings, token, clientIP, identity string) (bool, error) {
+	if token == "" || len(token) > 2048 || !cfg.Enabled || cfg.SiteURL == "" || cfg.SecretKey == "" {
 		return false, nil
 	}
 	payload, err := common.Marshal(map[string]any{
-		"secret":   common.CapSecretKey,
+		"secret":   cfg.SecretKey,
 		"response": token,
 		"remoteip": clientIP,
 		"action":   "register",
 		"account": map[string]string{
 			"event": "signup",
-			"id":    common.HmacSha256(identity, common.CapSecretKey),
+			"id":    common.HmacSha256(identity, cfg.SecretKey),
 		},
 	})
 	if err != nil {
 		return false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, common.CapSiteURL+"/siteverify", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.SiteURL+"/siteverify", bytes.NewReader(payload))
 	if err != nil {
 		return false, err
 	}

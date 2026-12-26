@@ -229,7 +229,7 @@ func Register(c *gin.Context) {
 		return
 	}
 	purpose := common.EmailVerificationPurpose
-	if common.CapSiteURL != "" {
+	if middleware.RegistrationCapConfig(c).Enabled {
 		purpose = common.CapRegistrationPurpose
 		if !common.EmailVerificationEnabled && !verifyRegistrationCap(c, "username:"+user.Username) {
 			return

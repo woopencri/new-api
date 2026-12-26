@@ -67,11 +67,16 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 }
 
 func GetOptions(c *gin.Context) {
-	var options []*model.Option
+	capSettings := common.RegistrationCapSettings()
+	options := []*model.Option{
+		{Key: "RegistrationCapEnabled", Value: strconv.FormatBool(capSettings.Enabled)},
+		{Key: "RegistrationCapSiteURL", Value: capSettings.SiteURL},
+		{Key: "RegistrationCapHasSecret", Value: strconv.FormatBool(capSettings.SecretKey != "")},
+	}
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" {
+		if k == "theme.frontend" || k == common.RegistrationCapOption {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -132,6 +137,38 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case "RegistrationCapEnabled", "RegistrationCapSiteURL", "RegistrationCapHasSecret":
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	case common.RegistrationCapOption:
+		var input struct {
+			Enabled   *bool   `json:"enabled"`
+			SiteURL   *string `json:"site_url"`
+			SecretKey string  `json:"secret_key"`
+		}
+		if common.UnmarshalJsonStr(option.Value.(string), &input) != nil || input.Enabled == nil || input.SiteURL == nil {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		current := common.RegistrationCapSettings()
+		cfg := common.CapSettings{
+			Enabled:   *input.Enabled,
+			SiteURL:   strings.TrimRight(strings.TrimSpace(*input.SiteURL), "/"),
+			SecretKey: strings.TrimSpace(input.SecretKey),
+		}
+		if cfg.SecretKey == "" && cfg.SiteURL == current.SiteURL {
+			cfg.SecretKey = current.SecretKey
+		}
+		if !cfg.Normalize() || (current.SecretKey != "" && cfg.SecretKey == "") {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		value, err := common.Marshal(cfg)
+		if err != nil {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		option.Value = string(value)
 	case system_setting.CCSwitchOption:
 		settings, err := system_setting.ParseCCSwitchSettings(option.Value.(string))
 		if err != nil {

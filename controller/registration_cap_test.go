@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -16,25 +17,104 @@ import (
 
 func setupCapRegistration(t *testing.T, upstream http.HandlerFunc) *gin.Engine {
 	t.Helper()
-	prevURL, prevSecret := common.CapSiteURL, common.CapSecretKey
+	prevOptions := common.OptionMap
 	reg, pw, email := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
 	quota, def := common.QuotaForNewUser, constant.GenerateDefaultToken
 	upstreamServer := httptest.NewServer(upstream)
 	t.Cleanup(func() {
 		upstreamServer.Close()
-		common.CapSiteURL, common.CapSecretKey = prevURL, prevSecret
+		common.OptionMap = prevOptions
 		common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = reg, pw, email
 		common.QuotaForNewUser, constant.GenerateDefaultToken = quota, def
 	})
-	common.CapSiteURL, common.CapSecretKey = upstreamServer.URL+"/test-site", "test-secret"
+	cfg, err := common.Marshal(common.CapSettings{Enabled: true, SiteURL: upstreamServer.URL + "/test-site", SecretKey: "test-secret"})
+	require.NoError(t, err)
+	common.OptionMap = map[string]string{common.RegistrationCapOption: string(cfg)}
 	common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = true, true, true
 	common.QuotaForNewUser, constant.GenerateDefaultToken = 150, false
 	r := gin.New()
 	require.NoError(t, r.SetTrustedProxies(nil))
 	r.POST("/cap/:step", RegistrationCap)
-	r.POST("/register", Register)
-	r.GET("/verification", SendEmailVerification)
+	r.POST("/register", middleware.RegistrationCheck(), Register)
+	r.GET("/verification", middleware.RegistrationCheck(), SendEmailVerification)
 	return r
+}
+
+func TestRegistrationCapDashboardChangesApplyWithoutRestart(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	require.NoError(t, db.Create(&model.User{Id: 1, Username: "admin"}).Error)
+	r := setupCapRegistration(t, func(w http.ResponseWriter, req *http.Request) {
+		assert.Equal(t, "/test-site/challenge", req.URL.Path)
+		_, _ = w.Write([]byte(`{"challenge":true}`))
+	})
+	r.GET("/options", GetOptions)
+	r.GET("/status", GetStatus)
+	previousTurnstile := common.TurnstileCheckEnabled
+	common.TurnstileCheckEnabled = true
+	t.Cleanup(func() { common.TurnstileCheckEnabled = previousTurnstile })
+	r.GET("/provider", middleware.RegistrationCheck(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	r.PUT("/options", func(c *gin.Context) { c.Set("id", 1); UpdateOption(c) })
+	original := common.RegistrationCapSettings()
+	for _, tc := range []struct {
+		name    string
+		input   common.CapSettings
+		success bool
+		enabled bool
+		secret  string
+	}{
+		{"disable", common.CapSettings{SiteURL: original.SiteURL}, true, false, "test-secret"},
+		{"cannot reuse secret at another host", common.CapSettings{Enabled: true, SiteURL: "https://example.org/other"}, false, false, "test-secret"},
+		{"reject invalid URL", common.CapSettings{Enabled: true, SiteURL: "https://user:pass@example.org/site", SecretKey: "invalid"}, false, false, "test-secret"},
+		{"enable and preserve key", common.CapSettings{Enabled: true, SiteURL: original.SiteURL + "/"}, true, true, "test-secret"},
+		{"rotate key", common.CapSettings{Enabled: true, SiteURL: original.SiteURL, SecretKey: "rotated-secret"}, true, true, "rotated-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value, err := common.Marshal(tc.input)
+			require.NoError(t, err)
+			body, err := common.Marshal(OptionUpdateRequest{Key: common.RegistrationCapOption, Value: string(value)})
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/options", strings.NewReader(string(body))))
+			var result struct{ Success bool }
+			require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+			require.Equal(t, tc.success, result.Success)
+			var saved model.Option
+			require.NoError(t, db.First(&saved, &model.Option{Key: common.RegistrationCapOption}).Error)
+			var cfg common.CapSettings
+			require.NoError(t, common.UnmarshalJsonStr(saved.Value, &cfg))
+			assert.Equal(t, tc.secret, cfg.SecretKey)
+			assert.Equal(t, original.SiteURL, cfg.SiteURL)
+			assert.Equal(t, tc.enabled, cfg.Enabled)
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/options", nil))
+			assert.NotContains(t, w.Body.String(), tc.secret)
+			assert.Contains(t, w.Body.String(), "RegistrationCapHasSecret")
+			assert.Contains(t, w.Body.String(), original.SiteURL)
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/status", nil))
+			assert.NotContains(t, w.Body.String(), original.SiteURL)
+			assert.NotContains(t, w.Body.String(), tc.secret)
+			var status struct{ Data map[string]any }
+			require.NoError(t, common.Unmarshal(w.Body.Bytes(), &status))
+			assert.Equal(t, tc.enabled, status.Data["registration_cap"])
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/cap/challenge", nil))
+			if tc.enabled {
+				assert.Equal(t, http.StatusOK, w.Code)
+			} else {
+				assert.Equal(t, http.StatusNotFound, w.Code)
+			}
+			// With no Turnstile token, only Cap-protected requests reach the controller.
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/provider", nil))
+			if tc.enabled {
+				assert.Equal(t, http.StatusNoContent, w.Code)
+			} else {
+				assert.Contains(t, w.Body.String(), "Turnstile")
+			}
+		})
+	}
 }
 
 func TestRegistrationCapOnlyProxiesPublicSteps(t *testing.T) {
