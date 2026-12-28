@@ -45,6 +45,7 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const schema = z.object({
   enabled: z.boolean(),
+  requireTopUp: z.boolean(),
   minQuota: z.coerce.number().int().min(0),
   maxQuota: z.coerce.number().int().min(0),
 })
@@ -54,22 +55,14 @@ type Values = z.infer<typeof schema>
 export function CheckinSettingsSection({
   defaultValues,
 }: {
-  defaultValues: {
-    enabled: boolean
-    minQuota: number
-    maxQuota: number
-  }
+  defaultValues: Values
 }) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
   const form = useForm<Values>({
     resolver: zodResolver(schema) as unknown as Resolver<Values>,
-    defaultValues: {
-      enabled: defaultValues.enabled,
-      minQuota: defaultValues.minQuota,
-      maxQuota: defaultValues.maxQuota,
-    },
+    defaultValues,
   })
 
   const { isDirty, isSubmitting } = form.formState
@@ -78,10 +71,10 @@ export function CheckinSettingsSection({
   async function onSubmit(values: Values) {
     const updates: Array<{ key: string; value: string }> = []
 
-    if (values.enabled !== defaultValues.enabled) {
+    if (values.requireTopUp !== defaultValues.requireTopUp) {
       updates.push({
-        key: 'checkin_setting.enabled',
-        value: String(values.enabled),
+        key: 'checkin_setting.require_topup',
+        value: String(values.requireTopUp),
       })
     }
 
@@ -99,13 +92,23 @@ export function CheckinSettingsSection({
       })
     }
 
+    if (values.enabled !== defaultValues.enabled) {
+      const toggle = {
+        key: 'checkin_setting.enabled',
+        value: String(values.enabled),
+      }
+      if (values.enabled) updates.push(toggle)
+      else updates.unshift(toggle)
+    }
+
     if (updates.length === 0) {
       toast.info(t('No changes to save'))
       return
     }
 
     for (const update of updates) {
-      await updateOption.mutateAsync(update)
+      const result = await updateOption.mutateAsync(update)
+      if (!result.success) return
     }
 
     form.reset(values)
@@ -144,6 +147,34 @@ export function CheckinSettingsSection({
               </SettingsSwitchItem>
             )}
           />
+
+          {enabled && (
+            <FormField
+              control={form.control}
+              name='requireTopUp'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <SettingsSwitchContent>
+                    <FormLabel>
+                      {t('Require a top-up or code redemption to check in')}
+                    </FormLabel>
+                    <FormDescription>
+                      {t(
+                        'Only successful balance top-ups and regular code redemptions count. Campaign codes and current balance do not affect eligibility.'
+                      )}
+                    </FormDescription>
+                  </SettingsSwitchContent>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                      disabled={updateOption.isPending || isSubmitting}
+                    />
+                  </FormControl>
+                </SettingsSwitchItem>
+              )}
+            />
+          )}
 
           {enabled && (
             <div className='grid gap-6 sm:grid-cols-2'>

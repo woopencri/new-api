@@ -28,6 +28,7 @@ const STATUS_RELATED_KEYS = new Set([
   'RegistrationCapSecret',
   'TurnstileCheckEnabled',
   'TurnstileSiteKey',
+  'checkin_setting.enabled',
   'CCSwitchSettings',
   'Logo',
   'ServerAddress',

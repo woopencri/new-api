@@ -211,10 +211,11 @@ const (
 
 // Checkin related messages
 const (
-	MsgCheckinDisabled     = "checkin.disabled"
-	MsgCheckinAlreadyToday = "checkin.already_today"
-	MsgCheckinFailed       = "checkin.failed"
-	MsgCheckinQuotaFailed  = "checkin.quota_failed"
+	MsgCheckinDisabled      = "checkin.disabled"
+	MsgCheckinTopUpRequired = "checkin.topup_required"
+	MsgCheckinAlreadyToday  = "checkin.already_today"
+	MsgCheckinFailed        = "checkin.failed"
+	MsgCheckinQuotaFailed   = "checkin.quota_failed"
 )
 
 // Passkey related messages

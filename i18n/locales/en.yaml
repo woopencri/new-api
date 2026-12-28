@@ -182,6 +182,7 @@ group.id_missing: "Group ID is missing"
 
 # Checkin messages
 checkin.disabled: "Check-in feature is not enabled"
+checkin.topup_required: "Top up your balance or redeem a non-campaign code to check in."
 checkin.already_today: "Already checked in today"
 checkin.failed: "Check-in failed, please try again later"
 checkin.quota_failed: "Check-in failed: quota update error"

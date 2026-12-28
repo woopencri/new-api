@@ -49,6 +49,29 @@ func HasCheckedInToday(userId int) (bool, error) {
 	return count > 0, err
 }
 
+var ErrCheckinTopUpRequired = errors.New("请先充值或使用普通兑换码再签到")
+
+// CheckinTopUpRequired 判断用户是否还需充值才能签到，与当前余额和今日签到状态无关。
+func CheckinTopUpRequired(userId int) (bool, error) {
+	if !operation_setting.GetCheckinSetting().RequireTopUp {
+		return false, nil
+	}
+
+	// 订阅订单也会写入充值表，但 amount 为 0。历史充值不受账单展示期限限制。
+	var order TopUp
+	result := DB.Select("id").Where("user_id = ? AND status = ? AND amount > 0 AND money > 0",
+		userId, common.TopUpStatusSuccess).Limit(1).Find(&order)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return false, result.Error
+	}
+
+	// 清理已使用的普通兑换码只会软删除，仍应计入历史。营销码使用记录存放在独立表中。
+	var code Redemption
+	result = DB.Unscoped().Select("id").Where("used_user_id = ? AND status = ?",
+		userId, common.RedemptionCodeStatusUsed).Limit(1).Find(&code)
+	return result.RowsAffected == 0, result.Error
+}
+
 // UserCheckin 执行用户签到
 // MySQL 和 PostgreSQL 使用事务保证原子性
 // SQLite 不支持嵌套事务，使用顺序操作 + 手动回滚
@@ -56,6 +79,14 @@ func UserCheckin(userId int) (*Checkin, error) {
 	setting := operation_setting.GetCheckinSetting()
 	if !setting.Enabled {
 		return nil, errors.New("签到功能未启用")
+	}
+
+	required, err := CheckinTopUpRequired(userId)
+	if err != nil {
+		return nil, err
+	}
+	if required {
+		return nil, ErrCheckinTopUpRequired
 	}
 
 	// 检查今天是否已签到

@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -20,6 +22,11 @@ func GetCheckinStatus(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
+	required, err := model.CheckinTopUpRequired(userId)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgCheckinFailed)
+		return
+	}
 	// 获取月份参数，默认为当前月份
 	month := c.DefaultQuery("month", time.Now().Format("2006-01"))
 
@@ -35,10 +42,11 @@ func GetCheckinStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"enabled":   setting.Enabled,
-			"min_quota": setting.MinQuota,
-			"max_quota": setting.MaxQuota,
-			"stats":     stats,
+			"enabled":        setting.Enabled,
+			"topup_required": required,
+			"min_quota":      setting.MinQuota,
+			"max_quota":      setting.MaxQuota,
+			"stats":          stats,
 		},
 	})
 }
@@ -54,6 +62,10 @@ func DoCheckin(c *gin.Context) {
 	userId := c.GetInt("id")
 
 	checkin, err := model.UserCheckin(userId)
+	if errors.Is(err, model.ErrCheckinTopUpRequired) {
+		common.ApiErrorI18n(c, i18n.MsgCheckinTopUpRequired)
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,

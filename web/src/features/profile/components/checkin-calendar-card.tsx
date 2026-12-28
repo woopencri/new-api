@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import {
   CalendarDays,
   ChevronDown,
@@ -25,7 +26,7 @@ import {
   ChevronUp,
   Sparkles,
 } from 'lucide-react'
-import { useEffect, useState, useMemo, useCallback } from 'react'
+import { useEffect, useState, useMemo, useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -44,6 +45,7 @@ import {
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getCheckinStatus, performCheckin } from '../api'
 import type { CheckinRecord } from '../types'
@@ -60,6 +62,8 @@ export function CheckinCalendarCard({
   turnstileSiteKey,
 }: CheckinCalendarCardProps) {
   const { t } = useTranslation()
+  const userId = useAuthStore((s) => s.auth.user?.id)
+  const topUpHintId = useId()
   const [currentMonth, setCurrentMonth] = useState(() => {
     const now = new Date()
     return new Date(now.getFullYear(), now.getMonth(), 1)
@@ -83,7 +87,7 @@ export function CheckinCalendarCard({
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ['checkin-status', currentMonthStr],
+    queryKey: ['checkin-status', userId, currentMonthStr],
     queryFn: async () => {
       const res = await getCheckinStatus(currentMonthStr)
       if (res.success && res.data) {
@@ -92,7 +96,8 @@ export function CheckinCalendarCard({
       throw new Error(res.message || t('Failed to fetch checkin status'))
     },
     enabled: checkinEnabled,
-    staleTime: 30000,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   })
   /* eslint-enable @tanstack/query/exhaustive-deps */
 
@@ -119,6 +124,7 @@ export function CheckinCalendarCard({
   }, [])
 
   const checkedToday = checkinData?.stats?.checked_in_today === true
+  const topUpRequired = checkinData?.topup_required === true
   const todayAward = checkinRecordsMap[todayString]
 
   useEffect(() => {
@@ -162,6 +168,7 @@ export function CheckinCalendarCard({
             setTurnstileWidgetKey((v) => v + 1)
           }
           toast.error(res.message || t('Check-in failed'))
+          refetch()
         }
       } catch {
         toast.error(t('Check-in failed'))
@@ -242,6 +249,17 @@ export function CheckinCalendarCard({
     )
   }
 
+  if (!checkinData) {
+    return (
+      <Card className='items-center gap-3 p-4 text-sm'>
+        {t('Failed to fetch checkin status')}
+        <Button size='sm' variant='outline' onClick={() => refetch()}>
+          {t('Retry')}
+        </Button>
+      </Card>
+    )
+  }
+
   let checkinButtonLabel = t('Check in now')
   if (checkinLoading) {
     checkinButtonLabel = t('Loading...')
@@ -252,7 +270,7 @@ export function CheckinCalendarCard({
   return (
     <TooltipProvider delay={100}>
       <Dialog
-        open={turnstileModalVisible}
+        open={turnstileModalVisible && !topUpRequired}
         onOpenChange={(open) => {
           setTurnstileModalVisible(open)
           if (!open) {
@@ -324,13 +342,27 @@ export function CheckinCalendarCard({
             </button>
             <Button
               onClick={() => doCheckin()}
-              disabled={checkinLoading || checkedToday}
+              disabled={checkinLoading || checkedToday || topUpRequired}
+              aria-describedby={topUpRequired ? topUpHintId : undefined}
               size='sm'
               className='w-full shrink-0 sm:w-auto'
             >
               {checkinButtonLabel}
             </Button>
           </div>
+          {topUpRequired && (
+            <p id={topUpHintId} className='text-muted-foreground mt-3 text-sm'>
+              {t(
+                'Top up your balance or redeem a regular code to check in. Campaign codes do not count.'
+              )}{' '}
+              <Link
+                to='/wallet'
+                className='text-primary font-medium underline underline-offset-4'
+              >
+                {t('Top up now')}
+              </Link>
+            </p>
+          )}
         </div>
 
         {!collapsed ? (

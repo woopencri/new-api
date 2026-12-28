@@ -221,6 +221,8 @@ export interface CheckinStats {
 export interface CheckinStatusResponse {
   /** Whether check-in feature is enabled */
   enabled: boolean
+  /** Whether this user still needs a top-up or regular code redemption */
+  topup_required: boolean
   /** Check-in statistics */
   stats: CheckinStats
 }
