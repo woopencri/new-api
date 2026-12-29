@@ -28,7 +28,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import {
   formatQuota,
@@ -46,6 +45,7 @@ import {
   parseCampaignAudience,
   type CampaignFormValues,
 } from '../lib/campaign-form'
+import { CampaignListInput } from './campaign-list-input'
 
 export function CampaignForm(props: {
   onCreated: () => void
@@ -99,20 +99,6 @@ export function CampaignForm(props: {
       audience: values.allUsers ? [] : parseCampaignAudience(values.list),
     })
   })
-  async function importList(file: File) {
-    setReading(true)
-    try {
-      if (file.size > 3 * 1024 * 1024) throw new Error()
-      form.setValue('list', await file.text(), { shouldValidate: true })
-    } catch {
-      form.setValue('list', '')
-      form.setError('list', {
-        message: t('Could not read the list. Use a TXT file up to 3 MB.'),
-      })
-    } finally {
-      setReading(false)
-    }
-  }
   return (
     <>
       <form className='space-y-4' onSubmit={submit}>
@@ -201,33 +187,19 @@ export function CampaignForm(props: {
           <Label htmlFor='campaign-global'>{t('All users')}</Label>
         </div>
         {!allUsers && (
-          <div className='space-y-2'>
-            <Label htmlFor='campaign-list'>{t('Whitelist')}</Label>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Enter up to 10,000 user IDs or email addresses, one per line.'
-              )}
-            </p>
-            <Input
-              type='file'
-              aria-label={t('Whitelist')}
-              accept='.txt,text/plain'
-              disabled={reading}
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (file) void importList(file)
-                e.target.value = ''
-              }}
-            />
-            <Textarea
-              id='campaign-list'
-              className='max-h-36'
-              rows={4}
-              readOnly={reading}
-              {...form.register('list')}
-              aria-invalid={!!errors.list}
-            />
-          </div>
+          <CampaignListInput
+            field={form.register('list')}
+            invalid={!!errors.list}
+            reading={reading}
+            onReading={setReading}
+            onImport={(value) =>
+              form.setValue('list', value, { shouldValidate: true })
+            }
+            onFailure={(message) => {
+              form.setValue('list', '')
+              form.setError('list', { message })
+            }}
+          />
         )}
         {Object.entries(errors).map(([key, error]) => (
           <p role='alert' className='text-destructive text-sm' key={key}>

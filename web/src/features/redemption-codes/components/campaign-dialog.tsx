@@ -45,16 +45,20 @@ import { formatQuota, formatTimestamp } from '@/lib/format'
 import {
   campaignsKey,
   getCampaignPage,
+  deleteCampaign,
   toggleCampaign,
   pageSize,
   type Campaign,
   type Claim,
 } from '../campaign-api'
+import { CampaignAudience } from './campaign-audience'
 import { CampaignForm } from './campaign-form'
 
 export default function CampaignDialog(props: { onClose: () => void }) {
   const { t } = useTranslation()
   const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<Campaign>()
+  const [deleting, setDeleting] = useState<Campaign>()
   const [selected, setSelected] = useState<Campaign>()
   const [page, setPage] = useState(1)
   const [claimsPage, setClaimsPage] = useState(1)
@@ -63,7 +67,7 @@ export default function CampaignDialog(props: { onClose: () => void }) {
   const campaigns = useQuery({
     queryKey: [...campaignsKey, page],
     queryFn: () => getCampaignPage<Campaign>(page),
-    enabled: !creating && !selected,
+    enabled: !creating && !selected && !editing,
   })
   const claims = useQuery({
     queryKey: [...campaignsKey, selected?.id, 'claims', claimsPage],
@@ -78,11 +82,22 @@ export default function CampaignDialog(props: { onClose: () => void }) {
     },
     onError: (error) => toast.error(error.message || t('Update failed')),
   })
+  const remove = useMutation({
+    mutationFn: deleteCampaign,
+    onSuccess: () => {
+      setDeleting(undefined)
+      if (page > 1 && campaigns.data?.items.length === 1) setPage(page - 1)
+      void client.invalidateQueries({ queryKey: campaignsKey })
+      toast.success(t('Deleted successfully'))
+    },
+    onError: (error) => toast.error(error.message || t('Delete failed')),
+  })
   const current = selected ? claims : campaigns
   const activePage = selected ? claimsPage : page
   const paginate = selected ? setClaimsPage : setPage
   const total = current.data?.total ?? 0
   let title = t('Campaign codes')
+  if (editing) title = `${t('Whitelist')} · ${editing.code}`
   if (creating) title = t('Create campaign')
   if (selected) title = `${t('Claim history')} · ${selected.code}`
   return (
@@ -102,7 +117,13 @@ export default function CampaignDialog(props: { onClose: () => void }) {
           </DialogDescription>
         </DialogHeader>
         <div className='min-w-0 space-y-4 overflow-y-auto p-1'>
-          {creating ? (
+          {editing && (
+            <CampaignAudience
+              campaign={editing}
+              onBack={() => setEditing(undefined)}
+            />
+          )}
+          {creating && (
             <CampaignForm
               onBack={() => setCreating(false)}
               onCreated={() => {
@@ -110,7 +131,8 @@ export default function CampaignDialog(props: { onClose: () => void }) {
                 setCreating(false)
               }}
             />
-          ) : (
+          )}
+          {!creating && !editing && (
             <>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 {selected ? (
@@ -180,6 +202,8 @@ export default function CampaignDialog(props: { onClose: () => void }) {
                     key={campaign.id}
                     campaign={campaign}
                     onToggle={() => setTarget(campaign)}
+                    onManage={() => setEditing(campaign)}
+                    onDelete={() => setDeleting(campaign)}
                     onView={() => {
                       setClaimsPage(1)
                       setSelected(campaign)
@@ -213,6 +237,29 @@ export default function CampaignDialog(props: { onClose: () => void }) {
           )}
         </div>
       </DialogContent>
+      {deleting && (
+        <ConfirmDialog
+          open
+          destructive
+          title={t('Delete campaign code?')}
+          desc={
+            <div className='space-y-2'>
+              <strong className='break-all'>{deleting.code}</strong>
+              <p>
+                {t(
+                  'This code will stop working and cannot be reused. Credited balances and claim history will be kept.'
+                )}
+              </p>
+            </div>
+          }
+          onOpenChange={(open) => {
+            if (!open && !remove.isPending) setDeleting(undefined)
+          }}
+          isLoading={remove.isPending}
+          confirmText={t('Delete')}
+          handleConfirm={() => remove.mutate(deleting.id)}
+        />
+      )}
       {target && (
         <ConfirmDialog
           open
@@ -233,6 +280,8 @@ function CampaignCard(props: {
   campaign: Campaign
   onView: () => void
   onToggle: () => void
+  onDelete: () => void
+  onManage: () => void
 }) {
   const { t } = useTranslation()
   const c = props.campaign
@@ -272,7 +321,7 @@ function CampaignCard(props: {
           {t('Total')} {formatQuota(c.claimed * c.quota)}
         </span>
         <span>
-          {c.audience_size
+          {!c.all_users
             ? `${t('Whitelist')} · ${c.audience_size}`
             : t('All users')}
         </span>
@@ -283,6 +332,9 @@ function CampaignCard(props: {
           {formatTimestamp(c.expires_at)}
         </span>
         <div className='flex flex-wrap gap-2'>
+          <Button size='sm' variant='outline' onClick={props.onManage}>
+            {t('Whitelist')}
+          </Button>
           <Button size='sm' variant='outline' onClick={props.onView}>
             {t('Claim history')}
           </Button>
@@ -293,6 +345,9 @@ function CampaignCard(props: {
             onClick={props.onToggle}
           >
             {c.enabled ? t('Disable') : t('Enable')}
+          </Button>
+          <Button size='sm' variant='destructive' onClick={props.onDelete}>
+            {t('Delete')}
           </Button>
         </div>
       </div>

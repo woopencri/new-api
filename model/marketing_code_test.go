@@ -15,7 +15,9 @@ func marketingFixture(t *testing.T) (MarketingCodeInput, []User) {
 	t.Helper()
 	truncateTables(t)
 	for _, table := range []any{&MarketingCode{}, &MarketingCodeUser{}, &MarketingCodeRecord{}} {
-		t.Cleanup(func() { require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(table).Error) })
+		t.Cleanup(func() {
+			require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
+		})
 	}
 	users := []User{{Username: "member1", Email: "FIRST@example.org", Quota: 5}, {Username: "member2", Email: "second@example.org"}, {Username: "outsider"}}
 	for i := range users {
@@ -165,4 +167,155 @@ func TestMarketingCodeReservesLegacyKeys(t *testing.T) {
 	credited, err := Redeem(legacy.Key, users[0].Id)
 	require.NoError(t, err)
 	assert.Equal(t, 125, credited)
+}
+
+func TestMarketingWhitelistChangesPreserveClaimHistory(t *testing.T) {
+	input, users := marketingFixture(t)
+	campaign, err := CreateMarketingCode(input, 1)
+	require.NoError(t, err)
+	id := campaign.ID
+	// Existing campaigns predate the version column.
+	require.NoError(t, DB.Model(campaign).Update("audience_version", 0).Error)
+	_, err = Redeem(input.Code, users[2].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	_, err = Redeem(input.Code, users[0].Id)
+	require.NoError(t, err)
+	result, err := UpdateMarketingAudience(id, MarketingAudienceChange{Action: "remove", Audience: []string{"first@example.org", strconv.Itoa(users[1].Id)}})
+	require.NoError(t, err)
+	assert.Equal(t, MarketingAudienceResult{Changed: 2, AudienceSize: 0}, result)
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	require.NoError(t, ListMarketingCodes(page))
+	listed := page.Items.([]MarketingCode)
+	require.Len(t, listed, 1)
+	assert.False(t, listed[0].AllUsers)
+	assert.Zero(t, listed[0].AudienceSize)
+	_, err = Redeem(input.Code, users[1].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	change := MarketingAudienceChange{Action: "add", Audience: []string{strconv.Itoa(users[2].Id), "FIRST@example.org", strconv.Itoa(users[0].Id)}}
+	result, err = UpdateMarketingAudience(id, change)
+	require.NoError(t, err)
+	assert.Equal(t, MarketingAudienceResult{Changed: 2, AudienceSize: 2}, result)
+	result, err = UpdateMarketingAudience(id, change)
+	require.NoError(t, err)
+	assert.Equal(t, MarketingAudienceResult{Changed: 0, AudienceSize: 2}, result)
+	_, err = Redeem(input.Code, users[0].Id)
+	require.Error(t, err)
+	var user User
+	require.NoError(t, DB.First(&user, users[0].Id).Error)
+	assert.Equal(t, 75, user.Quota)
+	_, err = Redeem(input.Code, users[2].Id)
+	require.NoError(t, err)
+	require.NoError(t, ListMarketingClaims(id, page))
+	assert.Equal(t, 2, page.Total)
+}
+
+func TestMarketingWhitelistSearchAndAtomicImport(t *testing.T) {
+	input, users := marketingFixture(t)
+	campaign, err := CreateMarketingCode(input, 1)
+	require.NoError(t, err)
+	id := campaign.ID
+	_, err = UpdateMarketingAudience(id, MarketingAudienceChange{Action: "add", Audience: []string{strconv.Itoa(users[2].Id), "unknown@example.org"}})
+	require.ErrorIs(t, err, ErrMarketingAudience)
+	_, err = Redeem(input.Code, users[2].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	page := &common.PageInfo{Page: 2, PageSize: 1}
+	require.NoError(t, ListMarketingAudience(id, "", page))
+	assert.Equal(t, 2, page.Total)
+	assert.Equal(t, []MarketingMember{{UserID: users[1].Id, Username: users[1].Username, Email: users[1].Email}}, page.Items)
+	page.Page = 1
+	for _, search := range []string{strconv.Itoa(users[0].Id), "first@EXAMPLE.org", users[0].Username} {
+		require.NoError(t, ListMarketingAudience(id, search, page))
+		assert.Equal(t, 1, page.Total)
+		assert.Equal(t, []MarketingMember{{UserID: users[0].Id, Username: users[0].Username, Email: users[0].Email}}, page.Items)
+	}
+	require.NoError(t, DB.Delete(&users[1]).Error)
+	result, err := UpdateMarketingAudience(id, MarketingAudienceChange{Action: "remove", Audience: []string{strconv.Itoa(users[1].Id)}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.AudienceSize)
+}
+
+func TestMarketingPublicCampaignRequiresExplicitRestriction(t *testing.T) {
+	input, users := marketingFixture(t)
+	input.AllUsers = true
+	input.Audience = nil
+	campaign, err := CreateMarketingCode(input, 1)
+	require.NoError(t, err)
+	assert.True(t, campaign.AllUsers)
+	// Older public campaigns receive NULL for the new scope column on upgrade.
+	require.NoError(t, DB.Model(campaign).Updates(map[string]any{"all_users": nil, "audience_version": 0}).Error)
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	require.NoError(t, ListMarketingCodes(page))
+	listed := page.Items.([]MarketingCode)
+	require.Len(t, listed, 1)
+	assert.True(t, listed[0].AllUsers)
+	for _, op := range []string{"add", "remove", "invalid"} {
+		_, err = UpdateMarketingAudience(campaign.ID, MarketingAudienceChange{Action: op, Audience: []string{users[0].Email}})
+		require.ErrorIs(t, err, ErrMarketingInvalid)
+	}
+	_, err = Redeem(input.Code, users[2].Id)
+	require.NoError(t, err)
+	_, err = UpdateMarketingAudience(campaign.ID, MarketingAudienceChange{Action: "restrict", Audience: []string{users[0].Email}})
+	require.NoError(t, err)
+	_, err = Redeem(input.Code, users[1].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	_, err = Redeem(input.Code, users[0].Id)
+	require.NoError(t, err)
+	_, err = UpdateMarketingAudience(campaign.ID, MarketingAudienceChange{Action: "public", Audience: []string{"42"}})
+	require.ErrorIs(t, err, ErrMarketingAudience)
+	_, err = UpdateMarketingAudience(campaign.ID, MarketingAudienceChange{Action: "public"})
+	require.NoError(t, err)
+	_, err = Redeem(input.Code, users[0].Id)
+	require.Error(t, err)
+	_, err = Redeem(input.Code, users[1].Id)
+	require.NoError(t, err)
+}
+
+func TestDeleteMarketingCodeStopsRedemptionsWithoutReversingClaims(t *testing.T) {
+	input, users := marketingFixture(t)
+	campaign, err := CreateMarketingCode(input, 1)
+	require.NoError(t, err)
+	_, err = Redeem(input.Code, users[0].Id)
+	require.NoError(t, err)
+	require.NoError(t, DeleteMarketingCode(campaign.ID))
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	require.NoError(t, ListMarketingCodes(page))
+	assert.Zero(t, page.Total)
+	assert.Empty(t, page.Items)
+	require.ErrorIs(t, SetMarketingCodeEnabled(campaign.ID, true), gorm.ErrRecordNotFound)
+	require.ErrorIs(t, DeleteMarketingCode(campaign.ID), gorm.ErrRecordNotFound)
+	_, err = UpdateMarketingAudience(campaign.ID, MarketingAudienceChange{Action: "add", Audience: []string{users[0].Email}})
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, err = Redeem(input.Code, users[1].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	_, err = CreateMarketingCode(input, 1)
+	require.ErrorIs(t, err, ErrMarketingConflict)
+	require.NoError(t, ListMarketingClaims(campaign.ID, page))
+	assert.Equal(t, 1, page.Total)
+	claims := page.Items.([]MarketingCodeRecord)
+	require.Len(t, claims, 1)
+	assert.Equal(t, users[0].Id, claims[0].UserID)
+	var user User
+	require.NoError(t, DB.First(&user, users[0].Id).Error)
+	assert.Equal(t, 75, user.Quota)
+}
+
+func TestMarketingClaimRollsBackWhenEligibilityChangesBeforeCredit(t *testing.T) {
+	input, users := marketingFixture(t)
+	campaign, err := CreateMarketingCode(input, 1)
+	require.NoError(t, err)
+	_, err = UpdateMarketingAudience(campaign.ID, MarketingAudienceChange{Action: "remove", Audience: []string{users[0].Email}})
+	require.NoError(t, err)
+	_, err = creditMarketingClaim(*campaign, users[0].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	require.NoError(t, DB.First(campaign, campaign.ID).Error)
+	require.NoError(t, DeleteMarketingCode(campaign.ID))
+	_, err = creditMarketingClaim(*campaign, users[1].Id)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	var balances []int
+	require.NoError(t, DB.Model(&User{}).Where("id IN ?", []int{users[0].Id, users[1].Id}).Order("id").Pluck("quota", &balances).Error)
+	assert.Equal(t, []int{5, 0}, balances)
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	require.NoError(t, ListMarketingClaims(campaign.ID, page))
+	assert.Zero(t, page.Total)
+	assert.Empty(t, page.Items)
 }

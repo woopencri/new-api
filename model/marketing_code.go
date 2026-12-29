@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -33,11 +34,22 @@ type MarketingCode struct {
 	MaxClaims    int    `json:"max_claims"`
 	Claimed      int    `json:"claimed"`
 	AudienceSize int    `json:"audience_size"`
-	Enabled      bool   `json:"enabled"`
-	StartsAt     int64  `json:"starts_at"`
-	ExpiresAt    int64  `json:"expires_at"`
-	CreatedBy    int    `json:"created_by"`
-	CreatedAt    int64  `json:"created_at"`
+	// Legacy rows lack an explicit scope. Infer it from the size until the first edit.
+	AudienceVersion int64          `json:"-" gorm:"not null;default:0"`
+	AllUsers        bool           `json:"all_users"`
+	DeletedAt       gorm.DeletedAt `json:"-"`
+	Enabled         bool           `json:"enabled"`
+	StartsAt        int64          `json:"starts_at"`
+	ExpiresAt       int64          `json:"expires_at"`
+	CreatedBy       int            `json:"created_by"`
+	CreatedAt       int64          `json:"created_at"`
+}
+
+func (c *MarketingCode) AfterFind(_ *gorm.DB) error {
+	if c.AudienceVersion == 0 {
+		c.AllUsers = c.AudienceSize == 0
+	}
+	return nil
 }
 
 type MarketingCodeUser struct {
@@ -66,7 +78,7 @@ type MarketingCodeInput struct {
 
 // Resolve addresses once, at import time. Membership is attached to the user
 // ID and cannot be transferred by changing or re-registering an email address.
-func marketingAudience(entries []string) ([]MarketingCodeUser, error) {
+func marketingAudienceIDs(entries []string, validateIDs bool) ([]int, error) {
 	ids := make(map[int]struct{})
 	emails := make(map[string]int)
 	for _, raw := range entries {
@@ -82,17 +94,20 @@ func marketingAudience(entries []string) ([]MarketingCodeUser, error) {
 		ids[id] = struct{}{}
 	}
 	const batch = 500
-	requested := make([]int, 0, len(ids))
-	for id := range ids {
-		requested = append(requested, id)
-	}
-	for chunk := range slices.Chunk(requested, batch) {
-		var found []int
-		if err := DB.Model(&User{}).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
-			return nil, err
+	// Deleted accounts can still be removed by ID.
+	if validateIDs {
+		requested := make([]int, 0, len(ids))
+		for id := range ids {
+			requested = append(requested, id)
 		}
-		if len(found) != len(chunk) {
-			return nil, ErrMarketingAudience
+		for chunk := range slices.Chunk(requested, batch) {
+			var found []int
+			if err := DB.Model(&User{}).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
+				return nil, err
+			}
+			if len(found) != len(chunk) {
+				return nil, ErrMarketingAudience
+			}
 		}
 	}
 	addresses := make([]string, 0, len(emails))
@@ -121,9 +136,9 @@ func marketingAudience(entries []string) ([]MarketingCodeUser, error) {
 		}
 		ids[id] = struct{}{}
 	}
-	members := make([]MarketingCodeUser, 0, len(ids))
+	members := make([]int, 0, len(ids))
 	for id := range ids {
-		members = append(members, MarketingCodeUser{UserID: id})
+		members = append(members, id)
 	}
 	return members, nil
 }
@@ -137,12 +152,12 @@ func CreateMarketingCode(input MarketingCodeInput, adminID int) (*MarketingCode,
 		input.StartsAt < 0 || input.ExpiresAt <= max(input.StartsAt, now) || input.ExpiresAt > 253402300799 {
 		return nil, ErrMarketingInvalid
 	}
-	if input.AllUsers != (len(input.Audience) == 0) || len(input.Audience) > 10000 {
+	if input.AllUsers != (len(input.Audience) == 0) || len(input.Audience) > MaxMarketingAudience {
 		return nil, ErrMarketingAudience
 	}
 	code := strings.ToUpper(input.Code)
 	var count int64
-	if err := DB.Model(&MarketingCode{}).Where("code = ?", code).Count(&count).Error; err != nil {
+	if err := DB.Unscoped().Model(&MarketingCode{}).Where("code = ?", code).Count(&count).Error; err != nil {
 		return nil, err
 	}
 	if count > 0 {
@@ -156,24 +171,25 @@ func CreateMarketingCode(input MarketingCodeInput, adminID int) (*MarketingCode,
 	if count > 0 {
 		return nil, ErrMarketingConflict
 	}
-	members, err := marketingAudience(input.Audience)
+	ids, err := marketingAudienceIDs(input.Audience, true)
 	if err != nil {
 		return nil, err
 	}
 	campaign := &MarketingCode{
 		Name: input.Name, Code: code, CreatedBy: adminID, Enabled: true,
-		Quota: input.Quota, MaxClaims: input.MaxClaims, AudienceSize: len(members),
-		StartsAt: input.StartsAt, ExpiresAt: input.ExpiresAt,
+		Quota: input.Quota, MaxClaims: input.MaxClaims, AudienceSize: len(ids), AudienceVersion: 1,
+		StartsAt: input.StartsAt, ExpiresAt: input.ExpiresAt, AllUsers: input.AllUsers,
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(campaign).Error; err != nil {
 			return err
 		}
-		if len(members) == 0 {
+		if len(ids) == 0 {
 			return nil
 		}
-		for i := range members {
-			members[i].CampaignID = campaign.ID
+		members := make([]MarketingCodeUser, len(ids))
+		for i, uid := range ids {
+			members[i] = MarketingCodeUser{CampaignID: campaign.ID, UserID: uid}
 		}
 		return tx.CreateInBatches(members, 400).Error
 	})
@@ -199,7 +215,7 @@ func ListMarketingCodes(page *common.PageInfo) error {
 
 func ListMarketingClaims(id int, page *common.PageInfo) error {
 	var campaign MarketingCode
-	if err := DB.Select("claimed").First(&campaign, id).Error; err != nil {
+	if err := DB.Unscoped().Select("claimed").First(&campaign, id).Error; err != nil {
 		return err
 	}
 	var rows []MarketingCodeRecord
@@ -222,21 +238,38 @@ func SetMarketingCodeEnabled(id int, enabled bool) error {
 	return nil
 }
 
+// Keep the code reserved and claims available for audit. Disable the code
+// as well so pre-upgrade nodes cannot accept new claims.
+func DeleteMarketingCode(id int) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&MarketingCode{}).Where("id = ?", id).Updates(map[string]any{
+			"enabled": false, "deleted_at": time.Now(),
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("campaign_id = ?", id).Delete(&MarketingCodeUser{}).Error
+	})
+}
+
 func redeemMarketingCode(code string, userID int) (int, error) {
-	// Campaign terms and membership are immutable. Keep lookups outside the
-	// transaction so rejected requests never take the shared counter lock.
+	// Validate outside the transaction. The final update checks that the
+	// whitelist has not changed since this lookup.
 	var campaign MarketingCode
-	if err := DB.Where("code = ?", strings.ToUpper(code)).Limit(1).Find(&campaign).Error; err != nil {
+	if err := DB.Unscoped().Where("code = ?", strings.ToUpper(code)).Limit(1).Find(&campaign).Error; err != nil {
 		return 0, err
 	}
 	if campaign.ID == 0 {
 		return 0, gorm.ErrRecordNotFound
 	}
 	now := common.GetTimestamp()
-	if !campaign.Enabled || campaign.StartsAt > now || campaign.ExpiresAt <= now || campaign.Claimed >= campaign.MaxClaims || campaign.Quota <= 0 || campaign.Quota > common.MaxQuota {
+	if campaign.DeletedAt.Valid || !campaign.Enabled || campaign.StartsAt > now || campaign.ExpiresAt <= now || campaign.Claimed >= campaign.MaxClaims || campaign.Quota <= 0 || campaign.Quota > common.MaxQuota {
 		return 0, ErrRedeemFailed
 	}
-	if campaign.AudienceSize > 0 {
+	if !campaign.AllUsers {
 		var n int64
 		if err := DB.Model(&MarketingCodeUser{}).Where("campaign_id = ? AND user_id = ?", campaign.ID, userID).Count(&n).Error; err != nil {
 			return 0, err
@@ -245,6 +278,12 @@ func redeemMarketingCode(code string, userID int) (int, error) {
 			return 0, ErrRedeemFailed
 		}
 	}
+	return creditMarketingClaim(campaign, userID)
+}
+
+// creditMarketingClaim verifies the campaign snapshot is still current before
+// committing the credit. Conflicting edits roll back the record and balance.
+func creditMarketingClaim(campaign MarketingCode, userID int) (int, error) {
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		// Unique (campaign_id,user_id) rejects repeat claims across all nodes.
 		claim := MarketingCodeRecord{CampaignID: campaign.ID, UserID: userID, Quota: campaign.Quota}
@@ -262,7 +301,9 @@ func redeemMarketingCode(code string, userID int) (int, error) {
 		// Reserve the shared slot last. A concurrent pause or exhausted campaign
 		// rolls back both the wallet update and the claim.
 		now := common.GetTimestamp()
-		result = tx.Model(&MarketingCode{}).Where("id = ? AND enabled = ? AND starts_at <= ? AND expires_at > ? AND claimed < max_claims", campaign.ID, true, now, now).
+		result = tx.Model(&MarketingCode{}).
+			Where("id = ? AND enabled = ? AND audience_version = ?", campaign.ID, true, campaign.AudienceVersion).
+			Where("starts_at <= ? AND expires_at > ? AND claimed < max_claims", now, now).
 			UpdateColumn("claimed", gorm.Expr("claimed + 1"))
 		if result.Error != nil {
 			return result.Error

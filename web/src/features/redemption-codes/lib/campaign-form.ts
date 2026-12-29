@@ -30,6 +30,26 @@ export function parseCampaignAudience(text: string): string[] {
   ]
 }
 
+function validCampaignList(value: string) {
+  const entries = parseCampaignAudience(value)
+  return (
+    entries.length > 0 &&
+    entries.length <= 10000 &&
+    entries.every((entry) => /^([1-9]\d*|[^@\s]+@[^@\s]+)$/.test(entry))
+  )
+}
+
+export function audienceSchema(t: TFunction) {
+  return z.object({
+    list: z
+      .string()
+      .refine(
+        validCampaignList,
+        t('Enter up to 10,000 user IDs or email addresses, one per line.')
+      ),
+  })
+}
+
 export function campaignSchema(t: TFunction) {
   return z
     .object({
@@ -64,12 +84,7 @@ export function campaignSchema(t: TFunction) {
         })
       }
       if (v.allUsers) return
-      const entries = parseCampaignAudience(v.list)
-      if (
-        !entries.length ||
-        entries.length > 10000 ||
-        entries.some((value) => !/^([1-9]\d*|[^@\s]+@[^@\s]+)$/.test(value))
-      ) {
+      if (!validCampaignList(v.list)) {
         ctx.addIssue({
           code: 'custom',
           path: ['list'],

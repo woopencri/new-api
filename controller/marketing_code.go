@@ -86,3 +86,56 @@ func SetMarketingCodeEnabled(c *gin.Context) {
 	recordManageAudit(c, "redemption.campaign_status", map[string]interface{}{"id": id, "enabled": *input.Enabled})
 	common.ApiSuccess(c, nil)
 }
+
+func GetMarketingAudience(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	page := common.GetPageQuery(c)
+	if err != nil || id <= 0 || page.PageSize < 1 || page.Page < 1 || page.Page > model.MaxMarketingAudience || len(c.Query("search")) > 254 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if err := model.ListMarketingAudience(id, c.Query("search"), page); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgOperationFailed)
+		return
+	}
+	common.ApiSuccess(c, page)
+}
+
+func UpdateMarketingAudience(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	var input model.MarketingAudienceChange
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 3<<20)
+	if err != nil || id <= 0 || c.ShouldBindJSON(&input) != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if input.Action != "remove" && !operation_setting.IsPaymentComplianceConfirmed() {
+		common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
+		return
+	}
+	result, err := model.UpdateMarketingAudience(id, input)
+	if err != nil {
+		if errors.Is(err, model.ErrMarketingAudience) {
+			common.ApiErrorI18n(c, i18n.MsgMarketingAudience)
+		} else {
+			common.ApiErrorI18n(c, i18n.MsgUpdateFailed)
+		}
+		return
+	}
+	recordManageAudit(c, "redemption.campaign_"+input.Action, map[string]any{"id": id, "count": result.Changed, "audience_size": result.AudienceSize})
+	common.ApiSuccess(c, result)
+}
+
+func DeleteMarketingCode(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidId)
+		return
+	}
+	if err := model.DeleteMarketingCode(id); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgDeleteFailed)
+		return
+	}
+	recordManageAudit(c, "redemption.campaign_delete", map[string]any{"id": id})
+	common.ApiSuccess(c, nil)
+}

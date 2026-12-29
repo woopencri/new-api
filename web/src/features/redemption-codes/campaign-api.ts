@@ -30,7 +30,7 @@ export type CampaignInput = {
   all_users: boolean
   audience: string[]
 }
-export type Campaign = Omit<CampaignInput, 'audience' | 'all_users'> & {
+export type Campaign = Omit<CampaignInput, 'audience'> & {
   id: number
   enabled: boolean
   claimed: number
@@ -75,5 +75,49 @@ export async function toggleCampaign(campaign: Campaign): Promise<void> {
     },
     { skipBusinessError: true }
   )
+  if (!data.success) throw new Error(data.message)
+}
+
+export type CampaignMember = {
+  user_id: number
+  username: string
+  email: string
+}
+export type AudienceChange = {
+  action: 'add' | 'remove' | 'restrict' | 'public'
+  audience: string[]
+}
+type AudienceResult = { changed: number; audience_size: number }
+export async function getCampaignAudience(
+  id: number,
+  page: number,
+  search: string
+): Promise<Page<CampaignMember>> {
+  const { data } = await api.get<ApiResponse<Page<CampaignMember>>>(
+    `${url}/${id}/audience`,
+    {
+      params: { p: page, page_size: pageSize, search },
+      skipBusinessError: true,
+    }
+  )
+  if (!data.success || !data.data) throw new Error(data.message)
+  return data.data
+}
+export async function updateCampaignAudience(
+  id: number,
+  change: AudienceChange
+): Promise<AudienceResult> {
+  const { data } = await api.post<ApiResponse<AudienceResult>>(
+    `${url}/${id}/audience`,
+    change,
+    { skipBusinessError: true }
+  )
+  if (!data.success || !data.data) throw new Error(data.message)
+  return data.data
+}
+export async function deleteCampaign(id: number): Promise<void> {
+  const { data } = await api.delete<ApiResponse>(`${url}/${id}`, {
+    skipBusinessError: true,
+  })
   if (!data.success) throw new Error(data.message)
 }

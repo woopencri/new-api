@@ -45,9 +45,14 @@ var auditContentTemplates = map[string]string{
 	"channel.upstream_apply":     "Applied upstream model changes to channel (ID: ${id})",
 	"channel.upstream_apply_all": "Applied upstream model changes to ${count} channels",
 
-	"redemption.campaign_create": "Created campaign ${id} with up to ${count} claims (${quota} each)",
-	"redemption.campaign_status": "Set campaign ${id} enabled to ${enabled}",
-	"redemption.create":          "Created ${count} redemption codes named ${name} (${quota} each)",
+	"redemption.campaign_create":   "Created campaign ${id} with up to ${count} claims (${quota} each)",
+	"redemption.campaign_delete":   "Deleted campaign ${id}",
+	"redemption.campaign_add":      "Added ${count} accounts to the whitelist for campaign ${id}",
+	"redemption.campaign_public":   "Opened campaign ${id} to all users and removed ${count} whitelist entries",
+	"redemption.campaign_restrict": "Restricted campaign ${id} to ${count} whitelisted accounts",
+	"redemption.campaign_remove":   "Removed ${count} accounts from the whitelist for campaign ${id}",
+	"redemption.campaign_status":   "Set campaign ${id} enabled to ${enabled}",
+	"redemption.create":            "Created ${count} redemption codes named ${name} (${quota} each)",
 
 	"subscription.plan_reset":      "Reset active subscriptions for plan ${plan_id}",
 	"subscription.user_plan_reset": "Reset active plan ${plan_id} subscriptions for user ${target_user_id}",
