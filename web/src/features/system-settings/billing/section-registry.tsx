@@ -75,6 +75,8 @@ const BILLING_SECTIONS = [
               settings['quota_setting.aff_repeat_topup_percent'],
             enable_free_model_pre_consume:
               settings['quota_setting.enable_free_model_pre_consume'],
+            waive_zero_output_charge:
+              settings['quota_setting.waive_zero_output_charge'],
           },
           AffEnabled: settings.AffEnabled,
         }}

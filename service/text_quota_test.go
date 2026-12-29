@@ -9,13 +9,120 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestZeroOutputSettlement(t *testing.T) {
+	settings := operation_setting.GetQuotaSetting()
+	previous := settings.WaiveZeroOutputCharge
+	t.Cleanup(func() { settings.WaiveZeroOutputCharge = previous })
+
+	for _, tc := range []struct {
+		name       string
+		enabled    bool
+		mode       int
+		format     types.RelayFormat
+		request    dto.Request
+		completion int
+		audio      bool
+		audioOut   int
+		minPrice   float64
+		expr       string
+		want       int
+	}{
+		{name: "disabled charges input", mode: relayconstant.RelayModeChatCompletions, want: 54313},
+		{name: "waives input and minimum", enabled: true, mode: relayconstant.RelayModeChatCompletions, minPrice: 1},
+		{name: "waives Claude messages", enabled: true, format: types.RelayFormatClaude},
+		{name: "waives Gemini chat", enabled: true, mode: relayconstant.RelayModeGemini, request: &dto.GeminiChatRequest{}},
+		{name: "Gemini embeddings still charge input", enabled: true, mode: relayconstant.RelayModeGemini, request: &dto.GeminiEmbeddingRequest{}, want: 54313},
+		{name: "waives audio input in chat", enabled: true, mode: relayconstant.RelayModeChatCompletions, audio: true},
+		{name: "audio output in details is billable", enabled: true, mode: relayconstant.RelayModeChatCompletions, audio: true, audioOut: 1, want: 54314},
+		{name: "speech transcription still charges input", enabled: true, mode: relayconstant.RelayModeAudioTranscription, audio: true, want: 54313},
+		{name: "waives expression charge", enabled: true, mode: relayconstant.RelayModeResponses, expr: `tier("base", p * 2)`},
+		{name: "one output token charges normally", enabled: true, mode: relayconstant.RelayModeChatCompletions, completion: 1, want: 54315},
+		{name: "embeddings still charge input", enabled: true, mode: relayconstant.RelayModeEmbeddings, want: 54313},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			settings.WaiveZeroOutputCharge = tc.enabled
+			const balance = 1000000
+			seedUser(t, 1, balance)
+			seedToken(t, 1, 1, "zero-output", balance)
+			seedChannel(t, 1)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest("POST", "/", nil)
+			info := &relaycommon.RelayInfo{
+				UserId:                1,
+				TokenId:               1,
+				TokenKey:              "zero-output",
+				ChannelMeta:           &relaycommon.ChannelMeta{ChannelId: 1},
+				RelayMode:             tc.mode,
+				RelayFormat:           tc.format,
+				Request:               tc.request,
+				StartTime:             time.Now(),
+				OriginModelName:       "test-model",
+				UserQuota:             balance,
+				FinalPreConsumedQuota: 60000,
+				PriceData: types.PriceData{
+					ModelRatio:      1,
+					CompletionRatio: 2,
+					ModelMinPrice:   tc.minPrice,
+					GroupRatioInfo:  types.GroupRatioInfo{GroupRatio: 1},
+				},
+			}
+			if tc.expr != "" {
+				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+					BillingMode: "tiered_expr", ExprString: tc.expr, GroupRatio: 1, QuotaPerUnit: 500000,
+				}
+			}
+			wallet := &WalletFunding{userId: info.UserId}
+			require.NoError(t, wallet.PreConsume(info.FinalPreConsumedQuota))
+			require.NoError(t, model.DecreaseTokenQuota(info.TokenId, info.TokenKey, info.FinalPreConsumedQuota))
+			info.Billing = &BillingSession{relayInfo: info, funding: wallet, preConsumedQuota: info.FinalPreConsumedQuota}
+			usage := &dto.Usage{
+				PromptTokens:     54313,
+				CompletionTokens: tc.completion,
+				TotalTokens:      54313 + tc.completion + tc.audioOut,
+			}
+			if tc.audio {
+				usage.PromptTokensDetails.AudioTokens = usage.PromptTokens
+				usage.CompletionTokenDetails.AudioTokens = tc.audioOut
+				PostAudioConsumeQuota(ctx, info, usage, "")
+			} else {
+				PostTextConsumeQuota(ctx, info, usage, nil)
+			}
+
+			var user model.User
+			var channel model.Channel
+			require.NoError(t, model.DB.First(&user, 1).Error)
+			require.NoError(t, model.DB.First(&channel, 1).Error)
+			assert.Equal(t, balance-tc.want, user.Quota)
+			assert.Equal(t, tc.want, user.UsedQuota)
+			assert.Equal(t, 1, user.RequestCount)
+			assert.Equal(t, int64(tc.want), channel.UsedQuota)
+			assert.Equal(t, balance-tc.want, getTokenRemainQuota(t, 1))
+			assert.Equal(t, tc.want, getTokenUsedQuota(t, 1))
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, tc.want, log.Quota)
+			assert.Equal(t, 54313, log.PromptTokens)
+			assert.Equal(t, tc.completion, log.CompletionTokens)
+			assert.NotContains(t, log.Other, "min_price_applied")
+			if tc.want == 0 {
+				assert.Contains(t, log.Content, "输出 token 为 0")
+			}
+		})
+	}
+}
 
 func TestCalculateTextQuotaSummaryUnifiedForClaudeSemantic(t *testing.T) {
 	gin.SetMode(gin.TestMode)

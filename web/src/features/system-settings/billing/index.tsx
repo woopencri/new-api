@@ -32,6 +32,7 @@ const defaultBillingSettings: BillingSettings = {
   'quota_setting.aff_first_topup_percent': 10,
   'quota_setting.aff_repeat_topup_percent': 5,
   'quota_setting.enable_free_model_pre_consume': true,
+  'quota_setting.waive_zero_output_charge': false,
   AffEnabled: true,
   QuotaPerUnit: 500000,
   USDExchangeRate: 7,

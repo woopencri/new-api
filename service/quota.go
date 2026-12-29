@@ -338,6 +338,11 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		logContent = fmt.Sprintf("模型价格 %.2f，分组倍率 %.2f", modelPrice, groupRatio)
 	}
 
+	if quota > 0 && shouldWaiveZeroOutputCharge(relayInfo, usage) {
+		quota = 0
+		logContent += "，" + zeroOutputWaiverNote
+	}
+
 	// record all the consume log even if quota is 0
 	if totalTokens == 0 {
 		// in this case, must be some error happened

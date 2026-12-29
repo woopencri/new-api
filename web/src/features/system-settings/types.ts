@@ -268,6 +268,7 @@ export type BillingSettings = {
   'quota_setting.aff_first_topup_percent': number
   'quota_setting.aff_repeat_topup_percent': number
   'quota_setting.enable_free_model_pre_consume': boolean
+  'quota_setting.waive_zero_output_charge': boolean
   AffEnabled: boolean
   QuotaPerUnit: number
   USDExchangeRate: number

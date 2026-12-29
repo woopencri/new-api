@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 
@@ -357,6 +358,29 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 	return "openai"
 }
 
+const zeroOutputWaiverNote = "输出 token 为 0，本次请求免扣费"
+
+func shouldWaiveZeroOutputCharge(info *relaycommon.RelayInfo, usage *dto.Usage) bool {
+	// Some providers report output only in the detailed usage fields.
+	if usage != nil && (usage.CompletionTokens != 0 || usage.OutputTokens != 0 || usage.CompletionTokenDetails != (dto.OutputTokenDetails{})) {
+		return false
+	}
+	if !operation_setting.WaiveZeroOutputCharge() {
+		return false
+	}
+	// Embeddings, reranking and other input-only endpoints also use text settlement.
+	switch info.RelayMode {
+	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions,
+		relayconstant.RelayModeResponses, relayconstant.RelayModeResponsesCompact:
+		return true
+	case relayconstant.RelayModeGemini:
+		_, chat := info.Request.(*dto.GeminiChatRequest)
+		return chat
+	default:
+		return info.RelayFormat == types.RelayFormatClaude
+	}
+}
+
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
@@ -399,6 +423,13 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if summary.ImageGenerationCallPrice > 0 {
 		extraContent = append(extraContent, fmt.Sprintf("Image Generation Call 花费 %s", decimal.NewFromFloat(summary.ImageGenerationCallPrice).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).String()))
+	}
+
+	// Apply the waiver after all pricing modes and surcharges, before accounting and settlement.
+	if summary.Quota > 0 && shouldWaiveZeroOutputCharge(relayInfo, billingUsage) {
+		summary.Quota = 0
+		summary.MinPriceApplied = false
+		extraContent = append(extraContent, zeroOutputWaiverNote)
 	}
 
 	if summary.TotalTokens == 0 {

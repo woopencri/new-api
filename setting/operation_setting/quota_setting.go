@@ -18,6 +18,7 @@ type QuotaSetting struct {
 	AffFirstTopUpPercent      float64 `json:"aff_first_topup_percent"`
 	AffRepeatTopUpPercent     float64 `json:"aff_repeat_topup_percent"`
 	EnableFreeModelPreConsume bool    `json:"enable_free_model_pre_consume"` // 是否对免费模型启用预消耗
+	WaiveZeroOutputCharge     bool    `json:"waive_zero_output_charge"`
 }
 
 // 默认配置
@@ -34,6 +35,12 @@ func init() {
 
 func GetQuotaSetting() *QuotaSetting {
 	return &quotaSetting
+}
+
+func WaiveZeroOutputCharge() bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return quotaSetting.WaiveZeroOutputCharge
 }
 
 func AffiliateRewardPercents() (first, repeat float64) {

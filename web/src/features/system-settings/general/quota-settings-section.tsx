@@ -61,6 +61,7 @@ const quotaSchema = z.object({
     aff_first_topup_percent: z.number().min(0).max(100),
     aff_repeat_topup_percent: z.number().min(0).max(100),
     enable_free_model_pre_consume: z.boolean(),
+    waive_zero_output_charge: z.boolean(),
   }),
   AffEnabled: z.boolean(),
 })
@@ -263,6 +264,34 @@ export function QuotaSettingsSection({
                       <FormDescription>
                         {t(
                           'When enabled, zero-cost models also pre-consume quota before final settlement.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={updateOption.isPending}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+            </SettingsFormGridItem>
+
+            <SettingsFormGridItem span='full'>
+              <FormField
+                control={form.control}
+                name='quota_setting.waive_zero_output_charge'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t('Waive charges for zero output tokens')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'When a chat or text generation request has zero output tokens, waive the entire charge and refund any pre-consumed quota.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>
